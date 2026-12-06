@@ -15,6 +15,8 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+from forecast import live as forecast_live
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 USER_DATA = PROJECT_ROOT / "user_data"
 
@@ -36,6 +38,7 @@ class Paths:
     news_db: Path = USER_DATA / "news.sqlite"
     news_state: Path = USER_DATA / "news_state.json"
     candles: Path = USER_DATA / "data" / "binance"
+    forecast_model: Path = USER_DATA / "data" / "forecast" / "weekly_range_model.json"
 
 
 @dataclass
@@ -43,6 +46,8 @@ class MarketCache:
     fetched_at: float = 0.0
     frames: dict = field(default_factory=dict)
     source: str = ""
+    hourly_fetched_at: float = 0.0
+    hourly: dict = field(default_factory=dict)
 
 
 def utcnow() -> datetime:
@@ -72,6 +77,51 @@ def fetch_daily(pair: str, limit: int = 700, timeout: float = 15.0) -> pd.DataFr
         }
     )
     return frame
+
+
+def fetch_hourly(pair: str, limit: int = 1000, timeout: float = 15.0) -> pd.DataFrame:
+    """Часовые свечи за последние ~40 дней — для прогноза диапазона на неделю."""
+    response = requests.get(
+        KLINES_URL,
+        params={"symbol": pair.replace("/", ""), "interval": "1h", "limit": limit},
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    rows = response.json()
+    return pd.DataFrame({
+        "date": pd.to_datetime([r[0] for r in rows], unit="ms", utc=True),
+        "close": [float(r[4]) for r in rows],
+    })
+
+
+def get_hourly(pairs: list[str], cache: MarketCache, fetch=fetch_hourly) -> dict:
+    if cache.hourly and time.monotonic() - cache.hourly_fetched_at < MARKET_TTL and set(pairs) <= set(cache.hourly):
+        return cache.hourly
+    frames = {}
+    for pair in pairs:
+        try:
+            frames[pair] = fetch(pair)
+        except Exception:
+            continue
+    if frames:
+        cache.hourly, cache.hourly_fetched_at = frames, time.monotonic()
+    return frames
+
+
+def weekly_forecast(pair: dict, hourly: pd.DataFrame | None, model: dict | None, now: datetime) -> dict | None:
+    """Ожидаемый диапазон цены через неделю от последнего закрытия дня (направление не прогнозируется)."""
+    if model is None or hourly is None or hourly.empty:
+        return None
+    today = pd.Timestamp(now).floor("D")
+    inputs = forecast_live.har_inputs(hourly, today)
+    if inputs is None:
+        return None
+    asset = pair["pair"].split("/")[0]
+    result = forecast_live.weekly_range(model, asset, inputs, pair["last_close"])
+    low, high = result["bands"]["90"]
+    level = pair["flip_level"]
+    result["flip_position"] = None if level is None else ("выше" if level > high else "ниже" if level < low else "внутри")
+    return result
 
 
 def load_local_daily(pair: str, candles_dir: Path) -> pd.DataFrame:
@@ -335,7 +385,7 @@ def headline(pairs: list[dict], trades: dict, news: dict, bot: dict) -> dict:
 
 
 def build_state(paths: Paths | None = None, cache: MarketCache | None = None,
-                now: datetime | None = None, fetch=fetch_daily) -> dict:
+                now: datetime | None = None, fetch=fetch_daily, fetch_hours=fetch_hourly) -> dict:
     paths = paths or Paths()
     cache = cache if cache is not None else MarketCache()
     now = now or utcnow()
@@ -348,6 +398,17 @@ def build_state(paths: Paths | None = None, cache: MarketCache | None = None,
     frames, source = get_market(pair_names, paths, cache, fetch)
     pairs = [pair_signal(name, frames[name], now) for name in pair_names if name in frames]
     prices = {p["pair"]: p["price"] for p in pairs}
+
+    model = forecast_live.load_model(paths.forecast_model)
+    hourly = get_hourly([p["pair"] for p in pairs], cache, fetch_hours) if model and pairs else {}
+    for pair in pairs:
+        pair["forecast"] = weekly_forecast(pair, hourly.get(pair["pair"]), model, now)
+    if model is None:
+        forecast_status = "Модель диапазона не обучена: выполните python -m forecast fit"
+    elif pairs and all(p["forecast"] is None for p in pairs):
+        forecast_status = "Нет свежих часовых цен для прогноза"
+    else:
+        forecast_status = "ok"
 
     bot = bot_status(paths.bot_log, now)
     trades = load_trades(paths.trades_db, prices)
@@ -363,6 +424,9 @@ def build_state(paths: Paths | None = None, cache: MarketCache | None = None,
         "strategy": config.get("strategy", ""),
         "currency": currency,
         "market_source": source if pairs else "нет данных о ценах",
+        "forecast_status": forecast_status,
+        "forecast_model": None if model is None else {
+            "trained_until": model.get("trained_until"), "calibration": model.get("calibration")},
         "bot": bot,
         "wallet": {
             "start": start_balance,

@@ -307,6 +307,33 @@
   details.table-view summary { cursor: pointer; font-size: 13px; color: var(--ink-2); width: fit-content; padding: 6px 0; }
   details.table-view summary:hover { color: var(--ink); }
 
+  /* ---------- прогноз диапазона на неделю ---------- */
+  .range { margin-top: 18px; padding: 16px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--border); }
+  .range-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+  .range-title { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; font-size: 14.5px; }
+  .range-title svg { color: var(--accent); font-size: 16px; }
+  .badge.regime { background: var(--surface); border: 1px solid var(--border); font-weight: 600; }
+  .badge.regime.high { background: var(--warning-soft); border-color: transparent; }
+  .badge.regime.high svg { color: var(--warning); }
+  .badge.regime.calm { background: var(--good-soft); border-color: transparent; }
+  .badge.regime.calm svg { color: var(--good-text); }
+  .range-bar { position: relative; height: 26px; margin: 18px 0 4px; }
+  .range-bar::before { content: ""; position: absolute; left: 0; right: 0; top: 11px; height: 4px; border-radius: 999px; background: var(--surface-3); }
+  .range-bar .b90, .range-bar .b68 { position: absolute; top: 7px; height: 12px; border-radius: 999px; }
+  .range-bar .b90 { background: color-mix(in srgb, var(--series-1) 26%, transparent); }
+  .range-bar .b68 { background: color-mix(in srgb, var(--series-1) 62%, transparent); }
+  .range-bar .anchor { position: absolute; top: 2px; width: 2px; height: 22px; margin-left: -1px; border-radius: 2px; background: var(--ink); }
+  .range-bar .now { position: absolute; top: 6px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface-2); }
+  .range-bar .flip { position: absolute; top: 0; width: 2px; height: 26px; margin-left: -1px; background: var(--ink-2); }
+  .range-scale { position: relative; height: 18px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .range-scale span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .range-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 12px; color: var(--ink-2); }
+  .range-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .range-legend .sw { width: 14px; height: 8px; border-radius: 999px; }
+  .range-legend .tick { width: 2px; height: 12px; background: var(--ink); border-radius: 2px; }
+  .range-legend .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+  .range .explain { margin-top: 12px; }
+
   /* ---------- таблицы и пустые состояния ---------- */
   .scroll-x { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -441,6 +468,7 @@
     inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
     flask: '<path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/>',
     chevron: '<path d="m6 9 6 6 6-6"/>',
+    gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
   };
 
   let state = null;
@@ -714,11 +742,62 @@
         h("div", { class: "track", role: "img", "aria-label": `Цена выше ${pair.votes} из 3 средних` }, [0, 1, 2].map((i) => h("span", { class: i < pair.votes ? "on" : "" }))),
         h("span", { class: "cap" }, `Выше ${pair.votes} из 3 средних`)),
       explain,
+      rangeBlock(pair),
       h("div", { class: "chart", "data-pair": pair.pair }),
       h("div", { class: "legend" },
         SERIES.map((d) => h("span", {}, h("span", { class: "key", style: `border-color:${d.color}` }), d.name)),
         pair.flip_level !== null ? h("span", {}, h("span", { class: "key thin", style: "border-color:var(--ink-2)" }), pair.uptrend ? "Уровень выхода" : "Уровень покупки") : null),
       tableView(pair));
+  }
+
+  const dayMonth = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
+  const pct0 = (v) => `${nf0.format(v * 100)}%`;
+
+  function rangeBlock(pair) {
+    const f = pair.forecast;
+    if (!f) {
+      return state.forecast_status && state.forecast_status !== "ok"
+        ? h("div", { class: "range" }, h("div", { class: "range-title" }, icon("gauge"), "Ожидаемый диапазон на неделю"),
+            h("p", { class: "explain" }, state.forecast_status))
+        : null;
+    }
+    const [lo90, hi90] = f.bands["90"];
+    const [lo68, hi68] = f.bands["68"];
+    const span = Math.log(hi90) - Math.log(lo90);
+    const a = Math.log(lo90) - span * 0.08, b = Math.log(hi90) + span * 0.08;
+    const pos = (v) => Math.max(0, Math.min(100, ((Math.log(v) - a) / (b - a)) * 100));
+    const at = (v) => `left:${pos(v).toFixed(2)}%`;
+    const regimeCls = f.regime === "высокая" ? "high" : f.regime === "спокойная" ? "calm" : "";
+    const flipLabel = pair.uptrend ? "уровень выхода" : "уровень покупки";
+    let flipNote = "";
+    if (f.flip_position === "выше") flipNote = `${flipLabel[0].toUpperCase() + flipLabel.slice(1)} ≈ ${price(pair.flip_level)} — выше 90-процентного диапазона: ${pair.uptrend ? "выход" : "сигнал на покупку"} на этой неделе маловероятен.`;
+    else if (f.flip_position === "ниже") flipNote = `${flipLabel[0].toUpperCase() + flipLabel.slice(1)} ≈ ${price(pair.flip_level)} — ниже 90-процентного диапазона: ${pair.uptrend ? "выход" : "сигнал на покупку"} на этой неделе маловероятен.`;
+    else if (f.flip_position === "внутри") flipNote = `${flipLabel[0].toUpperCase() + flipLabel.slice(1)} ≈ ${price(pair.flip_level)} — внутри ожидаемого диапазона: смена сигнала на этой неделе возможна.`;
+
+    return h("div", { class: "range" },
+      h("div", { class: "range-head" },
+        h("span", { class: "range-title" }, icon("gauge"), "Ожидаемый диапазон на неделю"),
+        h("span", { class: `badge regime ${regimeCls}`, title: `Обычная для последнего года: около ${pct0(f.regime_median)} годовых` },
+          icon("activity"), `Волатильность ${f.regime} · ${pct0(f.vol_year)} годовых`)),
+      h("div", { class: "range-bar", role: "img",
+        "aria-label": `К закрытию ${dayMonth.format(utcDay(f.until))}: 68% — от ${price(lo68)} до ${price(hi68)}, 90% — от ${price(lo90)} до ${price(hi90)}` },
+        h("span", { class: "b90", style: `left:${pos(lo90)}%;width:${pos(hi90) - pos(lo90)}%` }),
+        h("span", { class: "b68", style: `left:${pos(lo68)}%;width:${pos(hi68) - pos(lo68)}%` }),
+        f.flip_position === "внутри" ? h("span", { class: "flip", style: at(pair.flip_level), title: `${flipLabel}: ${price(pair.flip_level)}` }) : null,
+        h("span", { class: "anchor", style: at(f.anchor), title: `Закрытие ${dayShort.format(utcDay(f.as_of))}: ${price(f.anchor)}` }),
+        h("span", { class: "now", style: at(pair.price), title: `Сейчас: ${price(pair.price)}` })),
+      h("div", { class: "range-scale", "aria-hidden": "true" },
+        [lo90, lo68, hi68, hi90].map((v) => h("span", { style: at(v) }, price(v)))),
+      h("div", { class: "range-legend" },
+        h("span", {}, h("span", { class: "sw", style: "background:color-mix(in srgb, var(--series-1) 62%, transparent)" }), "68% вероятности"),
+        h("span", {}, h("span", { class: "sw", style: "background:color-mix(in srgb, var(--series-1) 26%, transparent)" }), "90%"),
+        h("span", {}, h("span", { class: "tick" }), `закрытие ${dayShort.format(utcDay(f.as_of))}`),
+        h("span", {}, h("span", { class: "dot" }), "цена сейчас")),
+      h("p", { class: "explain" }, `К закрытию ${dayMonth.format(utcDay(f.until))} цена с вероятностью около 68% будет от `,
+        h("b", {}, price(lo68)), " до ", h("b", {}, price(hi68)), ", около 90% — от ", h("b", {}, price(lo90)), " до ", h("b", {}, price(hi90)),
+        `. Обычный размах недели сейчас ±${nf1.format(f.vol_week * 100)}%.`),
+      h("p", { class: "sub" }, flipNote ? `${flipNote} ` : "",
+        "Направление не прогнозируется — на истории оно не предсказуемо, поэтому середина диапазона — последнее закрытие."));
   }
 
   const EXIT = { trend_lost: "тренд закончился", stop_loss: "аварийный стоп", force_exit: "закрыта вручную", stoploss_on_exchange: "аварийный стоп" };

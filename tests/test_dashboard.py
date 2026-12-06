@@ -8,6 +8,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,6 +67,7 @@ class StateTest(unittest.TestCase):
         self.paths = Paths(
             config=root / "config.json", trades_db=root / "trades.sqlite", bot_log=root / "bot.log",
             news_db=root / "news.sqlite", news_state=root / "news_state.json", candles=root,
+            forecast_model=root / "weekly_range_model.json",
         )
         self.paths.config.write_text(json.dumps({
             "strategy": "VoteTrend", "dry_run": True, "dry_run_wallet": 1000, "stake_currency": "USDT",
@@ -135,6 +137,72 @@ class StateTest(unittest.TestCase):
         # Ссылки с посторонними схемами в панель не попадают.
         self.assertTrue(all(item["url"] == "" for item in state["news"]["items"]))
         self.assertTrue(all(item["veto"] for item in state["news"]["items"]))
+
+
+def hourly_prices(days: int, hourly_vol: float, end: datetime = NOW, seed: int = 3) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    start = end.replace(hour=0, minute=0) - timedelta(days=days)
+    dates = pd.date_range(start, end, freq="1h", tz="UTC", inclusive="left")
+    close = 50_000 * np.exp(np.cumsum(rng.normal(0, hourly_vol, len(dates))))
+    return pd.DataFrame({"date": dates, "close": close})
+
+
+MODEL = {
+    # «Идеальная» модель: прогноз волатильности = её значение за последний месяц.
+    "coef": [0.0, 0.0, 1.0, 0.0], "intercept": 0.0,
+    "multipliers": {"68": 1.0, "90": 1.8},
+    "regime": {"BTC": {"p20": 0.30, "p50": 0.45, "p80": 0.60}},
+}
+
+
+class WeeklyRangeTest(unittest.TestCase):
+    def test_range_matches_realized_volatility(self):
+        from forecast.live import har_inputs, weekly_range
+
+        hourly = hourly_prices(40, 0.01)  # 1% в час -> около 94% годовых
+        inputs = har_inputs(hourly, pd.Timestamp(NOW).floor("D"))
+        self.assertEqual(str(inputs["as_of"].date()), "2026-11-18")  # текущий незакрытый день не учитывается
+        result = weekly_range(MODEL, "BTC", inputs, anchor=100.0)
+        self.assertAlmostEqual(result["vol_year"], 0.01 * np.sqrt(24 * 365), delta=0.1)
+        lo68, hi68 = result["bands"]["68"]
+        lo90, hi90 = result["bands"]["90"]
+        self.assertTrue(lo90 < lo68 < 100.0 < hi68 < hi90)
+        self.assertAlmostEqual(np.log(hi68 / 100.0), result["vol_week"], places=6)  # множитель 1,0
+        self.assertAlmostEqual(np.log(100.0 / lo68), np.log(hi68 / 100.0), places=9)  # симметрично в логарифмах
+        self.assertEqual(result["regime"], "высокая")
+        self.assertEqual(result["until"], "2026-11-25")
+
+    def test_too_little_history_gives_no_forecast(self):
+        from forecast.live import har_inputs
+
+        self.assertIsNone(har_inputs(hourly_prices(10, 0.01), pd.Timestamp(NOW).floor("D")))
+
+
+class DashboardForecastTest(StateTest):
+    def test_forecast_in_state(self):
+        self.paths.forecast_model.write_text(json.dumps(MODEL), encoding="utf-8")
+        state = build_state(self.paths, MarketCache(), NOW, self.fetch, lambda pair: hourly_prices(40, 0.002))
+        self.assertEqual(state["forecast_status"], "ok")
+        forecast = state["pairs"][0]["forecast"]
+        self.assertEqual(forecast["regime"], "спокойная")
+        self.assertEqual(forecast["anchor"], state["pairs"][0]["last_close"])
+        self.assertIn(forecast["flip_position"], ("выше", "ниже", "внутри"))
+        json.dumps(state)
+
+    def test_missing_model_is_explained(self):
+        state = build_state(self.paths, MarketCache(), NOW, self.fetch, lambda pair: hourly_prices(40, 0.002))
+        self.assertIsNone(state["pairs"][0]["forecast"])
+        self.assertIn("python -m forecast fit", state["forecast_status"])
+
+    def test_hourly_outage_is_explained(self):
+        self.paths.forecast_model.write_text(json.dumps(MODEL), encoding="utf-8")
+
+        def broken(pair):
+            raise OSError("нет сети")
+
+        state = build_state(self.paths, MarketCache(), NOW, self.fetch, broken)
+        self.assertIsNone(state["pairs"][0]["forecast"])
+        self.assertEqual(state["forecast_status"], "Нет свежих часовых цен для прогноза")
 
 
 if __name__ == "__main__":
