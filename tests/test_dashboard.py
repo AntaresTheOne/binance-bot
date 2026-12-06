@@ -178,6 +178,32 @@ class WeeklyRangeTest(unittest.TestCase):
         self.assertIsNone(har_inputs(hourly_prices(10, 0.01), pd.Timestamp(NOW).floor("D")))
 
 
+class CandlesTest(unittest.TestCase):
+    def test_all_timeframes_end_at_the_latest_known_price(self):
+        from dashboard.data import daily_candles, hourly_candles
+
+        daily = candles([100 + i for i in range(260)])
+        out = daily_candles(daily, NOW)
+        self.assertEqual(len(out["1d"]["t"]), 180)
+        self.assertEqual(out["1d"]["c"][-1], 358.0)                 # последний закрытый день
+        self.assertEqual(out["1w"]["c"][-1], out["1d"]["c"][-1])    # неделя заканчивается тем же днём
+        self.assertTrue(out["1w"]["partial"])                       # 19.11.2026 — четверг, неделя не закончилась
+        self.assertEqual(out["1w"]["end"], out["1d"]["end"])
+        self.assertEqual(out["1w"]["t"][-1], "2026-11-16T00:00:00+00:00")  # недели начинаются с понедельника
+
+        hourly = hourly_prices(40, 0.002)
+        out = hourly_candles(hourly, NOW)
+        self.assertEqual(len(out["1h"]["t"]), 168)
+        self.assertEqual(out["4h"]["c"][-1], out["1h"]["c"][-1])
+        self.assertEqual(out["1h"]["end"], "2026-11-19T12:00:00+00:00")
+        # Последняя 4-часовая свеча (08:00–12:00) полная и собрана из последних четырёх часовых.
+        self.assertFalse(out["4h"]["partial"])
+        self.assertEqual(out["4h"]["t"][-1], "2026-11-19T08:00:00+00:00")
+        self.assertEqual(out["4h"]["o"][-1], out["1h"]["o"][-4])
+        self.assertEqual(out["4h"]["h"][-1], max(out["1h"]["h"][-4:]))
+        self.assertEqual(out["4h"]["l"][-1], min(out["1h"]["l"][-4:]))
+
+
 class DashboardForecastTest(StateTest):
     def test_forecast_in_state(self):
         self.paths.forecast_model.write_text(json.dumps(MODEL), encoding="utf-8")

@@ -293,6 +293,9 @@
   .legend span { display: inline-flex; align-items: center; gap: 7px; }
   .key { width: 16px; height: 0; border-top: 2px solid; border-radius: 2px; flex: none; }
   .key.thin { border-top-width: 1px; }
+  .candle-key { width: 8px; height: 12px; border-radius: 1px; flex: none; }
+  .candle-key.up { border: 1.5px solid var(--good); background: var(--surface); }
+  .candle-key.down { border: 1.5px solid var(--critical); background: var(--critical); }
   .tip {
     position: absolute; pointer-events: none; z-index: 5; min-width: 204px; display: none;
     background: color-mix(in srgb, var(--surface-2) 94%, transparent); border: 1px solid var(--border-strong); border-radius: 12px;
@@ -445,7 +448,12 @@
     { key: "sma100", name: "Средняя за 100 дней", color: "var(--series-2)" },
     { key: "sma200", name: "Средняя за 200 дней", color: "var(--series-3)" },
   ];
-  const RANGES = [{ days: 90, label: "90 дней" }, { days: 180, label: "180 дней" }, { days: 365, label: "Год" }];
+  const TIMEFRAMES = [
+    { key: "1h", label: "1 час", steps: 24, stepMs: 3600e3, days: 1, horizon: "24 часа" },
+    { key: "4h", label: "4 часа", steps: 18, stepMs: 4 * 3600e3, days: 3, horizon: "3 дня" },
+    { key: "1d", label: "1 день", steps: 7, stepMs: 86400e3, days: 7, horizon: "7 дней" },
+    { key: "1w", label: "1 неделя", steps: 4, stepMs: 7 * 86400e3, days: 28, horizon: "4 недели" },
+  ];
   const COINS = {
     BTC: { name: "Bitcoin", glyph: "₿", color: "var(--coin-btc)" },
     ETH: { name: "Ethereum", glyph: "Ξ", color: "var(--coin-eth)" },
@@ -472,10 +480,10 @@
   };
 
   let state = null;
-  let rangeDays = 180;
+  let tfKey = "1d";
   let showAllNews = false;
   let firstRender = true;
-  try { rangeDays = Number(localStorage.getItem("range")) || 180; } catch (e) { /* хранилище недоступно */ }
+  try { tfKey = localStorage.getItem("tf") || "1d"; } catch (e) { /* хранилище недоступно */ }
 
   // ---------- помощники ----------
   function h(tag, attrs, ...children) {
@@ -540,48 +548,56 @@
   }
   const axisLabel = (v, top) => (top >= 10000 ? `${nf0.format(v / 1000)} тыс.` : nf0.format(v));
 
-  function drawChart(host, pair, days) {
+  function drawChart(host, pair, tf) {
     host.replaceChildren();
-    const all = pair.series;
-    const from = Math.max(0, all.dates.length - days);
-    const dates = all.dates.slice(from);
-    const lines = SERIES.map((def) => ({ ...def, values: all[def.key].slice(from) }));
-    const n = dates.length;
-    if (n < 2) { host.append(h("p", { class: "sub" }, "Недостаточно данных для графика.")); return; }
+    const c = pair.candles && pair.candles[tf.key];
+    if (!c || c.t.length < 2) { host.append(h("p", { class: "sub" }, "Нет свечей для этого таймфрейма — нет связи с зеркалом Binance.")); return; }
+    const n = c.t.length;
+    const times = c.t.map((t) => new Date(t));
+    const intraday = tf.key === "1h" || tf.key === "4h";
 
-    const W = Math.max(300, host.clientWidth), H = 280;
-    const m = { t: 14, r: 64, b: 28, l: 56 };
+    // Скользящие средние стратегии имеют смысл только на дневных свечах.
+    const smaIndex = new Map(pair.series.dates.map((d, i) => [d, i]));
+    const overlays = tf.key !== "1d" ? [] : SERIES.slice(1).map((def) => ({
+      ...def, values: c.t.map((t) => { const i = smaIndex.get(t.slice(0, 10)); return i === undefined ? null : pair.series[def.key][i]; }),
+    }));
+
+    const W = Math.max(300, host.clientWidth), H = 300;
+    const m = { t: 16, r: 66, b: 28, l: 56 };
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
-    // Прогноз на 7 дней рисуется в отдельной зоне справа, чтобы он был виден при любом периоде графика.
-    const fc = pair.forecast && dates[n - 1] === pair.forecast.as_of ? pair.forecast : null;
-    const HORIZON = 7;
-    const histW = fc ? iw * 0.8 : iw;
-    const zoneW = iw - histW;
-    const cone = fc ? (band, k) => {
-      const [low, high] = fc.bands[band];
-      const scale = Math.sqrt(k / HORIZON);
-      return [fc.anchor * Math.exp(Math.log(low / fc.anchor) * scale), fc.anchor * Math.exp(Math.log(high / fc.anchor) * scale)];
-    } : null;
-    const flat = lines.flatMap((l) => l.values).filter((v) => v !== null);
-    if (fc) flat.push(...fc.bands["90"]);
+
+    // Прогноз: конус от закрытия последней свечи на срок, соответствующий таймфрейму.
+    const fc = pair.forecast && pair.forecast.horizons && pair.forecast.horizons[String(tf.days)] ? pair.forecast : null;
+    const anchor = c.c[n - 1];
+    const anchorTime = c.end ? new Date(c.end) : new Date(times[n - 1].getTime() + tf.stepMs);
+    const sigma = fc ? fc.vol_year * Math.sqrt(tf.days / 365) : 0;
+    const mult = fc ? fc.horizons[String(tf.days)] : null;
+    const cone = (band, k) => { const w = mult[band] * sigma * Math.sqrt(k / tf.steps); return [anchor * Math.exp(-w), anchor * Math.exp(w)]; };
+    const histW = fc ? iw * 0.8 : iw, zoneW = iw - histW;
+    const slot = histW / n;
+    const xc = (i) => m.l + (i + 0.5) * slot;
+    const xa = m.l + histW;
+    const xk = (k) => xa + (k / tf.steps) * zoneW;
+    const last = n - 1 + (fc ? tf.steps : 0);
+    const xi = (i) => (i <= n - 1 ? xc(i) : xk(i - (n - 1)));
+
+    const values = [...c.l, ...c.h, ...overlays.flatMap((o) => o.values.filter((v) => v !== null))];
+    if (fc) values.push(...cone("90", tf.steps));
     const level = pair.flip_level;
-    let lo = Math.min(...flat), hi = Math.max(...flat);
-    const pad = (hi - lo) * 0.07 || hi * 0.02;
+    let lo = Math.min(...values), hi = Math.max(...values);
+    const pad = (hi - lo) * 0.06 || hi * 0.02;
     lo -= pad; hi += pad;
-    const x = (i) => (i <= n - 1 ? m.l + (i / (n - 1)) * histW : m.l + histW + ((i - (n - 1)) / HORIZON) * zoneW);
     const y = (v) => m.t + (1 - (v - lo) / (hi - lo)) * ih;
-    const gid = `area-${pair.pair.replace(/\W/g, "")}`;
-    const last = n - 1 + (fc ? HORIZON : 0);
+    const fmtTime = (d) => (intraday ? when(d.toISOString()) : tf.key === "1w" ? `неделя с ${dayMonth.format(d)}` : dayf.format(d));
+    const fmtEnd = (d) => (intraday ? when(d.toISOString()) : dayMonth.format(d).replace(/(\d+) (\S{3})\S*/, "$1 $2"));
+    const horizonEnd = new Date(anchorTime.getTime() + tf.steps * tf.stepMs);
 
     const svg = s("svg", {
       viewBox: `0 0 ${W} ${H}`, role: "img", tabindex: "0",
-      "aria-label": `${pair.pair}: цена закрытия и три скользящие средние за ${n} дн.` +
-        (fc ? ` Справа — ожидаемый диапазон на 7 дней: 68% от ${price(fc.bands["68"][0])} до ${price(fc.bands["68"][1])}, 90% от ${price(fc.bands["90"][0])} до ${price(fc.bands["90"][1])}.` : "") +
-        " Значения — в таблице под графиком.",
+      "aria-label": `${pair.pair}, свечи «${tf.label}», ${n} шт.` +
+        (fc ? ` Справа — прогноз на ${tf.horizon}: 68% от ${price(cone("68", tf.steps)[0])} до ${price(cone("68", tf.steps)[1])}, 90% от ${price(cone("90", tf.steps)[0])} до ${price(cone("90", tf.steps)[1])}.` : "") +
+        " Стрелками влево и вправо можно перебирать свечи.",
     });
-    svg.append(s("defs", {}, s("linearGradient", { id: gid, x1: 0, y1: 0, x2: 0, y2: 1 },
-      s("stop", { offset: "0%", "stop-color": "var(--series-price)", "stop-opacity": 0.13 }),
-      s("stop", { offset: "100%", "stop-color": "var(--series-price)", "stop-opacity": 0 }))));
 
     for (const t of niceTicks(lo, hi, 4)) {
       svg.append(s("line", { x1: m.l, x2: m.l + iw, y1: y(t), y2: y(t), stroke: "var(--grid)", "stroke-width": 1 }));
@@ -589,103 +605,109 @@
     }
     svg.append(s("line", { x1: m.l, x2: m.l + iw, y1: m.t + ih, y2: m.t + ih, stroke: "var(--axis)", "stroke-width": 1 }));
 
-    const months = [];
-    dates.forEach((d, i) => { if (d.endsWith("-01")) months.push(i); });
-    const every = Math.max(1, Math.ceil((months.length * 48) / iw));
-    months.forEach((i, k) => {
-      if (k % every) return;
-      const date = utcDay(dates[i]);
-      const label = date.getUTCMonth() === 0 ? String(date.getUTCFullYear()) : monthf.format(date).replace(".", "");
-      if (x(i) > m.l + 14 && x(i) < m.l + histW - 14) svg.append(s("text", { x: x(i), y: H - 8, "text-anchor": "middle" }, label));
-    });
-
-    // Зона прогноза: подложка, граница «сегодня», конус 90% и 68%, середина — последнее закрытие.
-    if (fc) {
-      const x0 = x(n - 1), x1 = x(last);
-      svg.append(s("rect", { x: x0, y: m.t, width: x1 - x0, height: ih, fill: "var(--surface-2)", opacity: 0.8 }));
-      svg.append(s("line", { x1: x0, x2: x0, y1: m.t, y2: m.t + ih, stroke: "var(--axis)", "stroke-width": 1 }));
-      svg.append(s("text", { class: "levellabel", x: x0 + 6, y: m.t + 12 }, "прогноз на 7 дней"));
-      const steps = Array.from({ length: HORIZON + 1 }, (_, k) => k);
-      for (const [band, opacity] of [["90", 0.22], ["68", 0.5]]) {
-        const upper = steps.map((k) => `${x(n - 1 + k).toFixed(1)},${y(cone(band, k)[1]).toFixed(1)}`);
-        const lower = steps.slice().reverse().map((k) => `${x(n - 1 + k).toFixed(1)},${y(cone(band, k)[0]).toFixed(1)}`);
-        svg.append(s("polygon", { points: [...upper, ...lower].join(" "), fill: "var(--series-1)", "fill-opacity": opacity }));
-      }
-      svg.append(s("line", { x1: x0, x2: x1, y1: y(fc.anchor), y2: y(fc.anchor), stroke: "var(--ink-2)", "stroke-width": 1, opacity: 0.7 }));
-      // Подписи границ на конце конуса; внутренние — только если не налезают на внешние.
-      const ends = [["90", 1], ["68", 1], ["68", 0], ["90", 0]].map(([band, side]) => cone(band, HORIZON)[side]);
-      const placed = [];
-      ends.forEach((v, idx) => {
-        const yy = y(v) + 4;
-        if (idx % 3 !== 0 && placed.some((p) => Math.abs(p - yy) < 14)) return;
-        placed.push(yy);
-        svg.append(s("text", { x: x1 + 6, y: yy, "font-weight": idx % 3 === 0 ? 600 : 400 }, price(v)));
-      });
-      svg.append(s("text", { x: x1, y: H - 8, "text-anchor": "end" }, dayMonth.format(utcDay(fc.until)).replace(/(\d+) (\S{3})\S*/, "$1 $2")));
+    // Подписи времени: смена дня (часовые), месяца (дневные), квартала (недельные).
+    const period = {
+      "1h": (d) => d.toDateString(), "4h": (d) => d.toDateString(),
+      "1d": (d) => `${d.getUTCFullYear()}-${d.getUTCMonth()}`, "1w": (d) => `${d.getUTCFullYear()}-${Math.floor(d.getUTCMonth() / 6)}`,
+    }[tf.key];
+    const periodLabel = (d) => (intraday ? dayLocal.format(d).replace(".", "")
+      : (tf.key === "1d" ? d.getUTCMonth() === 0 : d.getUTCMonth() < 6) ? String(d.getUTCFullYear()) : monthf.format(d).replace(".", ""));
+    let lastLabel = -Infinity;
+    for (let i = 1; i < n; i++) {
+      if (period(times[i]) === period(times[i - 1])) continue;
+      const xx = m.l + i * slot;
+      if (xx - lastLabel < 58 || xx < m.l + 18 || xx > m.l + histW - 18) continue;
+      svg.append(s("text", { x: xx, y: H - 8, "text-anchor": "middle" }, periodLabel(times[i])));
+      lastLabel = xx;
     }
 
-    // Уровень смены сигнала — тонкая сплошная линия с подписью, если он попадает в окно графика.
+    // Зона прогноза: подложка, граница, конус 90% и 68%, медиана.
+    if (fc) {
+      svg.append(s("rect", { x: xa, y: m.t, width: zoneW, height: ih, fill: "var(--surface-2)", opacity: 0.8 }));
+      svg.append(s("line", { x1: xa, x2: xa, y1: m.t, y2: m.t + ih, stroke: "var(--axis)", "stroke-width": 1 }));
+      svg.append(s("text", { class: "levellabel", x: xa + 6, y: m.t + 12 }, `прогноз на ${tf.horizon}`));
+      const steps = Array.from({ length: tf.steps + 1 }, (_, k) => k);
+      for (const [band, opacity] of [["90", 0.22], ["68", 0.5]]) {
+        const upper = steps.map((k) => `${xk(k).toFixed(1)},${y(cone(band, k)[1]).toFixed(1)}`);
+        const lower = steps.slice().reverse().map((k) => `${xk(k).toFixed(1)},${y(cone(band, k)[0]).toFixed(1)}`);
+        svg.append(s("polygon", { points: [...upper, ...lower].join(" "), fill: "var(--series-1)", "fill-opacity": opacity }));
+      }
+      svg.append(s("line", { x1: xa, x2: xk(tf.steps), y1: y(anchor), y2: y(anchor), stroke: "var(--ink)", "stroke-width": 1.5 }));
+      const ends = [["90", 1], ["68", 1], ["68", 0], ["90", 0]].map(([band, side]) => cone(band, tf.steps)[side]);
+      const placed = [y(anchor) + 4];
+      svg.append(s("text", { x: xk(tf.steps) + 6, y: y(anchor) + 4, class: "endlabel" }, "медиана"));
+      ends.forEach((v, idx) => {
+        const yy = y(v) + 4;
+        if (placed.some((p) => Math.abs(p - yy) < 13)) return;
+        placed.push(yy);
+        svg.append(s("text", { x: xk(tf.steps) + 6, y: yy, "font-weight": idx % 3 === 0 ? 600 : 400 }, price(v)));
+      });
+      svg.append(s("text", { x: xk(tf.steps), y: H - 8, "text-anchor": "end" }, fmtEnd(horizonEnd)));
+    }
+
     if (level !== null && level > lo && level < hi) {
       svg.append(s("line", { x1: m.l, x2: m.l + iw, y1: y(level), y2: y(level), stroke: "var(--ink-2)", "stroke-width": 1, opacity: 0.55 }));
       svg.append(s("text", { class: "levellabel", x: m.l + 6, y: y(level) - 6 }, pair.uptrend ? "уровень выхода" : "уровень покупки"));
     }
 
-    const pathOf = (values) => {
+    for (const line of [...overlays].reverse()) {
       let d = "", pen = false;
-      values.forEach((v, i) => {
+      line.values.forEach((v, i) => {
         if (v === null) { pen = false; return; }
-        d += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
+        d += `${pen ? "L" : "M"}${xc(i).toFixed(1)},${y(v).toFixed(1)}`;
         pen = true;
       });
-      return d;
-    };
-    const priceValues = lines[0].values;
-    svg.append(s("path", { d: `${pathOf(priceValues)}L${x(n - 1).toFixed(1)},${m.t + ih}L${x(0).toFixed(1)},${m.t + ih}Z`, fill: `url(#${gid})` }));
-    for (const line of [...lines].reverse()) {
-      svg.append(s("path", { d: pathOf(line.values), fill: "none", stroke: line.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+      svg.append(s("path", { d, fill: "none", stroke: line.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round", opacity: 0.9 }));
     }
 
-    const lastPrice = priceValues[n - 1];
-    svg.append(s("circle", { cx: x(n - 1), cy: y(lastPrice), r: 4.5, fill: "var(--series-price)", stroke: "var(--surface)", "stroke-width": 2 }));
-    svg.append(fc
-      ? s("text", { class: "endlabel", x: x(n - 1) - 8, y: y(lastPrice) - 10, "text-anchor": "end" }, price(lastPrice))
-      : s("text", { class: "endlabel", x: x(n - 1) + 10, y: y(lastPrice) + 4 }, price(lastPrice)));
+    // Свечи: полая — рост, залитая — падение (форма различает их и без цвета).
+    const bodyW = Math.max(1, Math.min(14, slot * 0.62));
+    const candles = s("g", {});
+    for (let i = 0; i < n; i++) {
+      const up = c.c[i] >= c.o[i];
+      const color = up ? "var(--good)" : "var(--critical)";
+      const xx = xc(i);
+      candles.append(s("line", { x1: xx, x2: xx, y1: y(c.h[i]), y2: y(c.l[i]), stroke: color, "stroke-width": 1 }));
+      const top = y(Math.max(c.o[i], c.c[i])), bottom = y(Math.min(c.o[i], c.c[i]));
+      candles.append(s("rect", { x: xx - bodyW / 2, y: top, width: bodyW, height: Math.max(1, bottom - top), rx: bodyW > 4 ? 1 : 0,
+        fill: up ? "var(--surface)" : color, stroke: color, "stroke-width": 1 }));
+    }
+    svg.append(candles);
+
+    svg.append(s("circle", { cx: fc ? xa : xc(n - 1), cy: y(anchor), r: 4, fill: "var(--ink)", stroke: "var(--surface)", "stroke-width": 2 }));
+    svg.append(s("text", { class: "endlabel", x: (fc ? xa : xc(n - 1)) - 8, y: y(anchor) - 10, "text-anchor": "end" }, price(anchor)));
 
     const cross = s("g", { style: "display:none" });
     const rule = s("line", { y1: m.t, y2: m.t + ih, stroke: "var(--axis)", "stroke-width": 1 });
-    const dots = lines.map((l) => s("circle", { r: 4.5, fill: l.color, stroke: "var(--surface)", "stroke-width": 2 }));
-    cross.append(rule, ...dots);
+    cross.append(rule);
     svg.append(cross);
 
     const tip = h("div", { class: "tip", role: "status" });
+    const row = (swatch, label, value) => h("div", { class: "r" }, swatch, label, h("b", {}, value));
     function show(i) {
       i = Math.max(0, Math.min(last, i));
       svg.dataset.index = i;
       cross.style.display = "";
-      rule.setAttribute("x1", x(i)); rule.setAttribute("x2", x(i));
+      rule.setAttribute("x1", xi(i)); rule.setAttribute("x2", xi(i));
       if (i > n - 1) {
         const k = i - (n - 1);
-        const day = new Date(utcDay(fc.as_of).getTime() + k * 86400000);
-        dots.forEach((dot) => { dot.style.display = "none"; });
+        const at = new Date(anchorTime.getTime() + k * tf.stepMs);
         const [l68, h68] = cone("68", k), [l90, h90] = cone("90", k);
         tip.replaceChildren(
-          h("div", { class: "d" }, `Прогноз на ${dayf.format(day)}`),
-          h("div", { class: "r" }, h("span", { class: "swatch", style: "background:var(--series-1);opacity:.75" }), "68% вероятности", h("b", {}, `${price(l68)} – ${price(h68)}`)),
-          h("div", { class: "r" }, h("span", { class: "swatch", style: "background:var(--series-1);opacity:.35" }), "90% вероятности", h("b", {}, `${price(l90)} – ${price(h90)}`)),
-          h("div", { class: "r" }, h("span", { class: "key", style: "border-color:var(--ink-2)" }), "Середина: последнее закрытие", h("b", {}, price(fc.anchor))));
+          h("div", { class: "d" }, `Прогноз на ${intraday ? when(at.toISOString()) : dayf.format(at)}`),
+          row(h("span", { class: "key", style: "border-color:var(--ink)" }), "Наиболее вероятно (медиана)", price(anchor)),
+          row(h("span", { class: "swatch", style: "background:var(--series-1);opacity:.75" }), "68% вероятности", `${price(l68)} – ${price(h68)}`),
+          row(h("span", { class: "swatch", style: "background:var(--series-1);opacity:.35" }), "90% вероятности", `${price(l90)} – ${price(h90)}`));
       } else {
-        lines.forEach((l, k) => {
-          const v = l.values[i];
-          dots[k].style.display = v === null ? "none" : "";
-          if (v !== null) { dots[k].setAttribute("cx", x(i)); dots[k].setAttribute("cy", y(v)); }
-        });
+        const change = (c.c[i] / c.o[i] - 1) * 100;
         tip.replaceChildren(
-          h("div", { class: "d" }, dayf.format(utcDay(dates[i]))),
-          ...lines.map((l) => h("div", { class: "r" }, h("span", { class: "key", style: `border-color:${l.color}` }), l.name, h("b", {}, price(l.values[i])))),
-        );
+          h("div", { class: "d" }, fmtTime(times[i]) + (c.partial && i === n - 1 ? " — период ещё идёт" : "")),
+          row(null, "Открытие", price(c.o[i])), row(null, "Максимум", price(c.h[i])),
+          row(null, "Минимум", price(c.l[i])), row(null, "Закрытие", `${price(c.c[i])} (${signed(change, nf1)}%)`),
+          ...overlays.map((o) => row(h("span", { class: "key", style: `border-color:${o.color}` }), o.name, price(o.values[i]))));
       }
       tip.style.display = "block";
-      const px = (x(i) / W) * host.clientWidth;
+      const px = (xi(i) / W) * host.clientWidth;
       const tw = tip.offsetWidth;
       tip.style.left = `${Math.max(0, Math.min(host.clientWidth - tw, px > host.clientWidth / 2 ? px - tw - 14 : px + 14))}px`;
       tip.style.top = "6px";
@@ -694,9 +716,7 @@
     svg.addEventListener("pointermove", (e) => {
       const box = svg.getBoundingClientRect();
       const px = ((e.clientX - box.left) / box.width) * W;
-      show(px <= m.l + histW
-        ? Math.round(((px - m.l) / histW) * (n - 1))
-        : n - 1 + Math.round(((px - m.l - histW) / zoneW) * HORIZON));
+      show(px <= xa ? Math.floor((px - m.l) / slot) : n - 1 + Math.max(1, Math.round(((px - xa) / zoneW) * tf.steps)));
     });
     svg.addEventListener("pointerleave", hide);
     svg.addEventListener("focus", () => show(n - 1));
@@ -706,7 +726,16 @@
       if (e.key === "ArrowLeft") { show(i - 1); e.preventDefault(); }
       if (e.key === "ArrowRight") { show(i + 1); e.preventDefault(); }
     });
-    host.append(svg, tip);
+
+    const legend = h("div", { class: "legend" },
+      h("span", {}, h("span", { class: "candle-key up" }), "свеча роста"),
+      h("span", {}, h("span", { class: "candle-key down" }), "свеча падения"),
+      overlays.map((o) => h("span", {}, h("span", { class: "key", style: `border-color:${o.color}` }), o.name)),
+      level !== null && level > lo && level < hi ? h("span", {}, h("span", { class: "key thin", style: "border-color:var(--ink-2)" }), pair.uptrend ? "уровень выхода" : "уровень покупки") : null,
+      fc ? h("span", {}, h("span", { class: "key", style: "border-color:var(--ink)" }), "медиана прогноза") : null,
+      fc ? h("span", {}, h("span", { class: "swatch", style: "background:var(--series-1);opacity:.75" }), "68%") : null,
+      fc ? h("span", {}, h("span", { class: "swatch", style: "background:var(--series-1);opacity:.35" }), "90%") : null);
+    host.append(svg, tip, legend);
   }
 
   function tableView(pair) {
@@ -800,15 +829,11 @@
       explain,
       rangeBlock(pair),
       h("div", { class: "chart", "data-pair": pair.pair }),
-      h("div", { class: "legend" },
-        SERIES.map((d) => h("span", {}, h("span", { class: "key", style: `border-color:${d.color}` }), d.name)),
-        pair.flip_level !== null ? h("span", {}, h("span", { class: "key thin", style: "border-color:var(--ink-2)" }), pair.uptrend ? "Уровень выхода" : "Уровень покупки") : null,
-        pair.forecast ? h("span", {}, h("span", { class: "swatch", style: "background:var(--series-1);opacity:.75" }), "Прогноз: 68%") : null,
-        pair.forecast ? h("span", {}, h("span", { class: "swatch", style: "background:var(--series-1);opacity:.35" }), "90%") : null),
       tableView(pair));
   }
 
   const dayMonth = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
+  const dayLocal = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short" });
   const pct0 = (v) => `${nf0.format(v * 100)}%`;
 
   function rangeBlock(pair) {
@@ -958,12 +983,12 @@
       fresh ? "Новости обновляются" : "Новости на паузе",
       h("span", { class: "extra" }, st.news.updated_at ? `· ${ago(st.news.age_seconds)}` : ""));
 
-    const filters = h("div", { class: "seg", role: "group", "aria-label": "Период графиков" }, RANGES.map((r) =>
-      h("button", { type: "button", "aria-pressed": String(r.days === rangeDays), onclick: () => {
-        rangeDays = r.days;
-        try { localStorage.setItem("range", String(r.days)); } catch (e) { /* хранилище недоступно */ }
+    const filters = h("div", { class: "seg", role: "group", "aria-label": "Таймфрейм графиков" }, TIMEFRAMES.map((t) =>
+      h("button", { type: "button", "aria-pressed": String(t.key === tfKey), onclick: () => {
+        tfKey = t.key;
+        try { localStorage.setItem("tf", t.key); } catch (e) { /* хранилище недоступно */ }
         render();
-      } }, r.label)));
+      } }, t.label)));
 
     main.replaceChildren(
       h("div", { class: "hero" }, stateCard(st), balanceCard(st)),
@@ -986,7 +1011,7 @@
     if (!state) return;
     document.querySelectorAll(".chart[data-pair]").forEach((host) => {
       const pair = state.pairs.find((p) => p.pair === host.dataset.pair);
-      if (pair) drawChart(host, pair, rangeDays);
+      if (pair) drawChart(host, pair, TIMEFRAMES.find((t) => t.key === tfKey) || TIMEFRAMES[2]);
     });
   }
 

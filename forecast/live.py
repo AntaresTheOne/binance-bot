@@ -70,4 +70,6 @@ def weekly_range(model: dict, asset: str, inputs: dict, anchor: float) -> dict:
         "regime": label,
         "regime_median": regime.get("p50"),
         "bands": bands,
+        # Множители для других сроков (1, 3, 7, 28 дней): ширина диапазона = множитель × σ × √(срок/365).
+        "horizons": model.get("horizons") or {"7": model["multipliers"]},
     }

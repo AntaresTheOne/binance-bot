@@ -314,19 +314,27 @@ def fit() -> None:
     train = data.dropna(subset=FEATURES + ["y_lrv7"])
     model = LinearRegression().fit(train[FEATURES], train["y_lrv7"])
 
-    z = []
-    for name in ("dev", "holdout"):
-        path = RESULTS / f"{name}_vol7.feather"
-        if path.exists():
-            p = pd.read_feather(path).merge(data[["date", "asset", "y_ret7"]], on=["date", "asset"]).dropna(subset=["y_ret7"])
-            z.append((p["y_ret7"].abs() / (np.exp(p["pred"]) * WEEK)).to_numpy())
-    if z:
-        z = np.concatenate(z)
-        multipliers = {"68": float(np.quantile(z, 0.68)), "90": float(np.quantile(z, 0.90))}
-        source = f"ошибки вне выборки, {len(z):,} недель"
+    # Калибровка для каждого срока: насколько реальные изменения цены за h дней превышали
+    # прогнозную волатильность (прогноз сделан вне выборки, на дату начала срока).
+    oos = [pd.read_feather(RESULTS / f"{name}_vol7.feather") for name in ("dev", "holdout")
+           if (RESULTS / f"{name}_vol7.feather").exists()]
+    rets = data[["date", "asset", "y_ret1"]].sort_values(["asset", "date"]).copy()
+    horizons, coverage = {}, {}
+    for h in (1, 3, 7, 28):
+        rets[f"r{h}"] = rets.groupby("asset")["y_ret1"].transform(lambda s, h=h: s.rolling(h, min_periods=h).sum().shift(-(h - 1)))
+    if oos:
+        oos = pd.concat(oos, ignore_index=True).merge(rets, on=["date", "asset"])
+        for h in (1, 3, 7, 28):
+            part = oos.dropna(subset=[f"r{h}"])
+            z = (part[f"r{h}"].abs() / (np.exp(part["pred"]) * np.sqrt(h / 365))).to_numpy()
+            horizons[str(h)] = {"68": float(np.quantile(z, 0.68)), "90": float(np.quantile(z, 0.90))}
+            coverage[str(h)] = len(z)
+        source = f"ошибки вне выборки, {coverage['7']:,} прогнозов"
     else:
-        multipliers = {"68": float(norm.ppf(0.84)), "90": float(norm.ppf(0.95))}
+        for h in (1, 3, 7, 28):
+            horizons[str(h)] = {"68": float(norm.ppf(0.84)), "90": float(norm.ppf(0.95))}
         source = "нормальное распределение (нет прогнозов вне выборки — сначала выполните evaluate)"
+    multipliers = horizons["7"]
 
     fitted = np.exp(model.predict(train[FEATURES]))
     regime = {}
@@ -342,6 +350,7 @@ def fit() -> None:
         "trained_until": f"{train['date'].max():%Y-%m-%d}",
         "rows": int(len(train)),
         "multipliers": multipliers,
+        "horizons": horizons,
         "calibration": source,
         "regime": regime,
     }
@@ -349,7 +358,9 @@ def fit() -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Модель сохранена: {path}")
     print(f"  обучена на {len(train):,} неделях по {payload['trained_until']}")
-    print(f"  множители: 68% — ±{multipliers['68']:.2f}σ, 90% — ±{multipliers['90']:.2f}σ ({source})")
+    print(f"  калибровка: {source}")
+    for h, m in horizons.items():
+        print(f"  срок {h:>2} дн.: 68% — ±{m['68']:.2f}σ, 90% — ±{m['90']:.2f}σ (у нормального распределения ±0,99σ и ±1,64σ)")
     for asset, r in regime.items():
         print(f"  {asset}: волатильность за последний год — 20% дней ниже {r['p20']:.0%}, медиана {r['p50']:.0%}, 20% выше {r['p80']:.0%} годовых")
 

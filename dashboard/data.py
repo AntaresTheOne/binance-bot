@@ -72,6 +72,9 @@ def fetch_daily(pair: str, limit: int = 700, timeout: float = 15.0) -> pd.DataFr
     frame = pd.DataFrame(
         {
             "date": [datetime.fromtimestamp(r[0] / 1000, tz=timezone.utc) for r in rows],
+            "open": [float(r[1]) for r in rows],
+            "high": [float(r[2]) for r in rows],
+            "low": [float(r[3]) for r in rows],
             "close": [float(r[4]) for r in rows],
             "close_time": [datetime.fromtimestamp(r[6] / 1000, tz=timezone.utc) for r in rows],
         }
@@ -90,8 +93,67 @@ def fetch_hourly(pair: str, limit: int = 1000, timeout: float = 15.0) -> pd.Data
     rows = response.json()
     return pd.DataFrame({
         "date": pd.to_datetime([r[0] for r in rows], unit="ms", utc=True),
+        "open": [float(r[1]) for r in rows],
+        "high": [float(r[2]) for r in rows],
+        "low": [float(r[3]) for r in rows],
         "close": [float(r[4]) for r in rows],
     })
+
+
+CANDLE_LIMITS = {"1h": 168, "4h": 180, "1d": 180, "1w": 104}  # 7 дней, 30 дней, полгода, 2 года
+
+
+def ohlc(frame: pd.DataFrame) -> pd.DataFrame:
+    """Свечи с открытием, максимумом, минимумом и закрытием; где их нет, берётся закрытие."""
+    frame = frame.copy()
+    for column in ("open", "high", "low"):
+        if column not in frame:
+            frame[column] = frame["close"]
+    return frame
+
+
+def candle_payload(frame: pd.DataFrame, limit: int, end: pd.Timestamp, partial: bool = False) -> dict:
+    """end — момент, по который известны данные последней свечи; от него строится прогноз."""
+    tail = frame.tail(limit)
+    return {
+        "t": [pd.Timestamp(ts).isoformat() for ts in tail["date"]],
+        **{key: [float(v) for v in tail[column]] for key, column in
+           (("o", "open"), ("h", "high"), ("l", "low"), ("c", "close"))},
+        "end": pd.Timestamp(end).isoformat(),
+        "partial": partial,
+    }
+
+
+def resample_with_current(frame: pd.DataFrame, rule: str, parts: int) -> tuple[pd.DataFrame, bool]:
+    """Сводит свечи в более крупные. Неполные периоды отбрасываются, кроме текущего —
+    он показывается незаконченной свечой, чтобы прогноз начинался от последней известной цены."""
+    indexed = ohlc(frame).set_index("date")
+    grouped = indexed.resample(rule, label="left", closed="left")
+    out = grouped.agg({"open": "first", "high": "max", "low": "min", "close": "last"})
+    counts = grouped["close"].count()
+    keep = counts == parts
+    keep.iloc[-1] = counts.iloc[-1] > 0
+    return out[keep].reset_index(), bool(counts.iloc[-1] < parts)
+
+
+def daily_candles(frame: pd.DataFrame, now: datetime) -> dict:
+    closed = ohlc(frame[frame["close_time"] <= now])
+    end = closed["date"].iloc[-1] + pd.Timedelta(days=1)
+    weeks, partial = resample_with_current(closed, "W-MON", 7)
+    return {
+        "1d": candle_payload(closed, CANDLE_LIMITS["1d"], end),
+        "1w": candle_payload(weeks, CANDLE_LIMITS["1w"], end, partial),
+    }
+
+
+def hourly_candles(frame: pd.DataFrame, now: datetime) -> dict:
+    closed = ohlc(frame[frame["date"] + pd.Timedelta(hours=1) <= pd.Timestamp(now)])
+    end = closed["date"].iloc[-1] + pd.Timedelta(hours=1)
+    blocks, partial = resample_with_current(closed, "4h", 4)
+    return {
+        "1h": candle_payload(closed, CANDLE_LIMITS["1h"], end),
+        "4h": candle_payload(blocks, CANDLE_LIMITS["4h"], end, partial),
+    }
 
 
 def get_hourly(pairs: list[str], cache: MarketCache, fetch=fetch_hourly) -> dict:
@@ -126,7 +188,7 @@ def weekly_forecast(pair: dict, hourly: pd.DataFrame | None, model: dict | None,
 
 def load_local_daily(pair: str, candles_dir: Path) -> pd.DataFrame:
     """Запасной источник: история, скачанная Freqtrade для бэктестов."""
-    frame = pd.read_feather(candles_dir / f"{pair.replace('/', '_')}-1d.feather")[["date", "close"]].copy()
+    frame = pd.read_feather(candles_dir / f"{pair.replace('/', '_')}-1d.feather")[["date", "open", "high", "low", "close"]].copy()
     frame["date"] = pd.to_datetime(frame["date"], utc=True)
     frame["close_time"] = frame["date"] + timedelta(days=1)
     return frame
@@ -187,6 +249,7 @@ def pair_signal(pair: str, frame: pd.DataFrame, now: datetime) -> dict:
         "flip_level": flip,
         "distance_pct": ((flip / last_close - 1) * 100) if flip else None,
         "series": series,
+        "candles": daily_candles(frame, now),
     }
 
 
@@ -400,9 +463,11 @@ def build_state(paths: Paths | None = None, cache: MarketCache | None = None,
     prices = {p["pair"]: p["price"] for p in pairs}
 
     model = forecast_live.load_model(paths.forecast_model)
-    hourly = get_hourly([p["pair"] for p in pairs], cache, fetch_hours) if model and pairs else {}
+    hourly = get_hourly([p["pair"] for p in pairs], cache, fetch_hours) if pairs else {}
     for pair in pairs:
         pair["forecast"] = weekly_forecast(pair, hourly.get(pair["pair"]), model, now)
+        if pair["pair"] in hourly:
+            pair["candles"].update(hourly_candles(hourly[pair["pair"]], now))
     if model is None:
         forecast_status = "Модель диапазона не обучена: выполните python -m forecast fit"
     elif pairs and all(p["forecast"] is None for p in pairs):
