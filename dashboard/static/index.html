@@ -552,18 +552,32 @@
     const W = Math.max(300, host.clientWidth), H = 280;
     const m = { t: 14, r: 64, b: 28, l: 56 };
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
+    // Прогноз на 7 дней рисуется в отдельной зоне справа, чтобы он был виден при любом периоде графика.
+    const fc = pair.forecast && dates[n - 1] === pair.forecast.as_of ? pair.forecast : null;
+    const HORIZON = 7;
+    const histW = fc ? iw * 0.8 : iw;
+    const zoneW = iw - histW;
+    const cone = fc ? (band, k) => {
+      const [low, high] = fc.bands[band];
+      const scale = Math.sqrt(k / HORIZON);
+      return [fc.anchor * Math.exp(Math.log(low / fc.anchor) * scale), fc.anchor * Math.exp(Math.log(high / fc.anchor) * scale)];
+    } : null;
     const flat = lines.flatMap((l) => l.values).filter((v) => v !== null);
+    if (fc) flat.push(...fc.bands["90"]);
     const level = pair.flip_level;
     let lo = Math.min(...flat), hi = Math.max(...flat);
     const pad = (hi - lo) * 0.07 || hi * 0.02;
     lo -= pad; hi += pad;
-    const x = (i) => m.l + (i / (n - 1)) * iw;
+    const x = (i) => (i <= n - 1 ? m.l + (i / (n - 1)) * histW : m.l + histW + ((i - (n - 1)) / HORIZON) * zoneW);
     const y = (v) => m.t + (1 - (v - lo) / (hi - lo)) * ih;
     const gid = `area-${pair.pair.replace(/\W/g, "")}`;
+    const last = n - 1 + (fc ? HORIZON : 0);
 
     const svg = s("svg", {
       viewBox: `0 0 ${W} ${H}`, role: "img", tabindex: "0",
-      "aria-label": `${pair.pair}: цена закрытия и три скользящие средние за ${n} дн. Значения — в таблице под графиком.`,
+      "aria-label": `${pair.pair}: цена закрытия и три скользящие средние за ${n} дн.` +
+        (fc ? ` Справа — ожидаемый диапазон на 7 дней: 68% от ${price(fc.bands["68"][0])} до ${price(fc.bands["68"][1])}, 90% от ${price(fc.bands["90"][0])} до ${price(fc.bands["90"][1])}.` : "") +
+        " Значения — в таблице под графиком.",
     });
     svg.append(s("defs", {}, s("linearGradient", { id: gid, x1: 0, y1: 0, x2: 0, y2: 1 },
       s("stop", { offset: "0%", "stop-color": "var(--series-price)", "stop-opacity": 0.13 }),
@@ -582,8 +596,33 @@
       if (k % every) return;
       const date = utcDay(dates[i]);
       const label = date.getUTCMonth() === 0 ? String(date.getUTCFullYear()) : monthf.format(date).replace(".", "");
-      if (x(i) > m.l + 14 && x(i) < m.l + iw - 14) svg.append(s("text", { x: x(i), y: H - 8, "text-anchor": "middle" }, label));
+      if (x(i) > m.l + 14 && x(i) < m.l + histW - 14) svg.append(s("text", { x: x(i), y: H - 8, "text-anchor": "middle" }, label));
     });
+
+    // Зона прогноза: подложка, граница «сегодня», конус 90% и 68%, середина — последнее закрытие.
+    if (fc) {
+      const x0 = x(n - 1), x1 = x(last);
+      svg.append(s("rect", { x: x0, y: m.t, width: x1 - x0, height: ih, fill: "var(--surface-2)", opacity: 0.8 }));
+      svg.append(s("line", { x1: x0, x2: x0, y1: m.t, y2: m.t + ih, stroke: "var(--axis)", "stroke-width": 1 }));
+      svg.append(s("text", { class: "levellabel", x: x0 + 6, y: m.t + 12 }, "прогноз на 7 дней"));
+      const steps = Array.from({ length: HORIZON + 1 }, (_, k) => k);
+      for (const [band, opacity] of [["90", 0.22], ["68", 0.5]]) {
+        const upper = steps.map((k) => `${x(n - 1 + k).toFixed(1)},${y(cone(band, k)[1]).toFixed(1)}`);
+        const lower = steps.slice().reverse().map((k) => `${x(n - 1 + k).toFixed(1)},${y(cone(band, k)[0]).toFixed(1)}`);
+        svg.append(s("polygon", { points: [...upper, ...lower].join(" "), fill: "var(--series-1)", "fill-opacity": opacity }));
+      }
+      svg.append(s("line", { x1: x0, x2: x1, y1: y(fc.anchor), y2: y(fc.anchor), stroke: "var(--ink-2)", "stroke-width": 1, opacity: 0.7 }));
+      // Подписи границ на конце конуса; внутренние — только если не налезают на внешние.
+      const ends = [["90", 1], ["68", 1], ["68", 0], ["90", 0]].map(([band, side]) => cone(band, HORIZON)[side]);
+      const placed = [];
+      ends.forEach((v, idx) => {
+        const yy = y(v) + 4;
+        if (idx % 3 !== 0 && placed.some((p) => Math.abs(p - yy) < 14)) return;
+        placed.push(yy);
+        svg.append(s("text", { x: x1 + 6, y: yy, "font-weight": idx % 3 === 0 ? 600 : 400 }, price(v)));
+      });
+      svg.append(s("text", { x: x1, y: H - 8, "text-anchor": "end" }, dayMonth.format(utcDay(fc.until)).replace(/(\d+) (\S{3})\S*/, "$1 $2")));
+    }
 
     // Уровень смены сигнала — тонкая сплошная линия с подписью, если он попадает в окно графика.
     if (level !== null && level > lo && level < hi) {
@@ -608,7 +647,9 @@
 
     const lastPrice = priceValues[n - 1];
     svg.append(s("circle", { cx: x(n - 1), cy: y(lastPrice), r: 4.5, fill: "var(--series-price)", stroke: "var(--surface)", "stroke-width": 2 }));
-    svg.append(s("text", { class: "endlabel", x: x(n - 1) + 10, y: y(lastPrice) + 4 }, price(lastPrice)));
+    svg.append(fc
+      ? s("text", { class: "endlabel", x: x(n - 1) - 8, y: y(lastPrice) - 10, "text-anchor": "end" }, price(lastPrice))
+      : s("text", { class: "endlabel", x: x(n - 1) + 10, y: y(lastPrice) + 4 }, price(lastPrice)));
 
     const cross = s("g", { style: "display:none" });
     const rule = s("line", { y1: m.t, y2: m.t + ih, stroke: "var(--axis)", "stroke-width": 1 });
@@ -618,19 +659,31 @@
 
     const tip = h("div", { class: "tip", role: "status" });
     function show(i) {
-      i = Math.max(0, Math.min(n - 1, i));
+      i = Math.max(0, Math.min(last, i));
       svg.dataset.index = i;
       cross.style.display = "";
       rule.setAttribute("x1", x(i)); rule.setAttribute("x2", x(i));
-      lines.forEach((l, k) => {
-        const v = l.values[i];
-        dots[k].style.display = v === null ? "none" : "";
-        if (v !== null) { dots[k].setAttribute("cx", x(i)); dots[k].setAttribute("cy", y(v)); }
-      });
-      tip.replaceChildren(
-        h("div", { class: "d" }, dayf.format(utcDay(dates[i]))),
-        ...lines.map((l) => h("div", { class: "r" }, h("span", { class: "key", style: `border-color:${l.color}` }), l.name, h("b", {}, price(l.values[i])))),
-      );
+      if (i > n - 1) {
+        const k = i - (n - 1);
+        const day = new Date(utcDay(fc.as_of).getTime() + k * 86400000);
+        dots.forEach((dot) => { dot.style.display = "none"; });
+        const [l68, h68] = cone("68", k), [l90, h90] = cone("90", k);
+        tip.replaceChildren(
+          h("div", { class: "d" }, `Прогноз на ${dayf.format(day)}`),
+          h("div", { class: "r" }, h("span", { class: "swatch", style: "background:var(--series-1);opacity:.75" }), "68% вероятности", h("b", {}, `${price(l68)} – ${price(h68)}`)),
+          h("div", { class: "r" }, h("span", { class: "swatch", style: "background:var(--series-1);opacity:.35" }), "90% вероятности", h("b", {}, `${price(l90)} – ${price(h90)}`)),
+          h("div", { class: "r" }, h("span", { class: "key", style: "border-color:var(--ink-2)" }), "Середина: последнее закрытие", h("b", {}, price(fc.anchor))));
+      } else {
+        lines.forEach((l, k) => {
+          const v = l.values[i];
+          dots[k].style.display = v === null ? "none" : "";
+          if (v !== null) { dots[k].setAttribute("cx", x(i)); dots[k].setAttribute("cy", y(v)); }
+        });
+        tip.replaceChildren(
+          h("div", { class: "d" }, dayf.format(utcDay(dates[i]))),
+          ...lines.map((l) => h("div", { class: "r" }, h("span", { class: "key", style: `border-color:${l.color}` }), l.name, h("b", {}, price(l.values[i])))),
+        );
+      }
       tip.style.display = "block";
       const px = (x(i) / W) * host.clientWidth;
       const tw = tip.offsetWidth;
@@ -640,7 +693,10 @@
     function hide() { cross.style.display = "none"; tip.style.display = "none"; }
     svg.addEventListener("pointermove", (e) => {
       const box = svg.getBoundingClientRect();
-      show(Math.round((((e.clientX - box.left) / box.width) * W - m.l) / iw * (n - 1)));
+      const px = ((e.clientX - box.left) / box.width) * W;
+      show(px <= m.l + histW
+        ? Math.round(((px - m.l) / histW) * (n - 1))
+        : n - 1 + Math.round(((px - m.l - histW) / zoneW) * HORIZON));
     });
     svg.addEventListener("pointerleave", hide);
     svg.addEventListener("focus", () => show(n - 1));
@@ -746,7 +802,9 @@
       h("div", { class: "chart", "data-pair": pair.pair }),
       h("div", { class: "legend" },
         SERIES.map((d) => h("span", {}, h("span", { class: "key", style: `border-color:${d.color}` }), d.name)),
-        pair.flip_level !== null ? h("span", {}, h("span", { class: "key thin", style: "border-color:var(--ink-2)" }), pair.uptrend ? "Уровень выхода" : "Уровень покупки") : null),
+        pair.flip_level !== null ? h("span", {}, h("span", { class: "key thin", style: "border-color:var(--ink-2)" }), pair.uptrend ? "Уровень выхода" : "Уровень покупки") : null,
+        pair.forecast ? h("span", {}, h("span", { class: "swatch", style: "background:var(--series-1);opacity:.75" }), "Прогноз: 68%") : null,
+        pair.forecast ? h("span", {}, h("span", { class: "swatch", style: "background:var(--series-1);opacity:.35" }), "90%") : null),
       tableView(pair));
   }
 
