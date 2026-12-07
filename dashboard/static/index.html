@@ -326,7 +326,9 @@
   .fc-h { display: grid; gap: 1px; font-size: 13px; }
   .fc-h span { color: var(--muted); font-size: 11px; white-space: nowrap; }
   .fc-k { font-size: 11px; color: var(--muted); margin-top: 8px; }
-  .fc-mid { font-size: 19px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
+  .fc-mid { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.25; white-space: nowrap; }
+  .fc-center { margin: 12px 0 0; font-size: 13.5px; color: var(--ink-2); }
+  .fc-center b { color: var(--ink); }
   .fc-band { display: grid; margin-top: 7px; font-size: 11px; color: var(--muted); }
   .fc-band b { font-size: 12.5px; color: var(--ink); font-weight: 600; white-space: nowrap; }
   .fc-row { display: flex; justify-content: space-between; gap: 6px; margin-top: 6px; font-size: 11.5px; color: var(--ink-2); }
@@ -937,6 +939,8 @@
     const tail = (1 - inside) / 2;
     return r >= 0 ? tail : 1 - tail;
   }
+  // Изменение цены в процентах: −3,6% / +3,7%; от 10% — без десятых.
+  const moveText = (r) => `${r >= 0 ? "+" : "−"}${(Math.abs(r) >= 0.1 ? nf0 : nf1).format(Math.abs(r) * 100)}%`;
   const fmtProb = (p) => (p === null || Number.isNaN(p) ? "—" : p < 0.01 ? "<1%" : p > 0.99 ? ">99%" : `${Math.round(p * 100)}%`);
   const below = (p) => (p === null ? null : 1 - p);
 
@@ -973,11 +977,11 @@
       return h("div", { class: `fc-tile${hz.days === active ? " active" : ""}`, title: hz.days === active ? "Срок выбранного таймфрейма" : null },
         h("div", { class: "fc-h" }, h("b", {}, hz.label), h("span", {}, `к ${hz.days < 7 ? when(until.toISOString())
           : hz.days >= 91 ? dayMonthYear.format(until).replace(" г.", "") : dayLocal.format(until).replace(".", "")}`)),
-        h("div", { class: "fc-k" }, "наиболее вероятно"),
-        h("div", { class: "fc-mid num" }, price(p0)),
-        h("div", { class: "fc-band" }, h("span", {}, "68% вероятности"), h("b", { class: "num" }, `${price(l68)} – ${price(h68)}`)),
-        h("div", { class: "fc-band" }, h("span", {}, "90% вероятности"), h("b", { class: "num" }, `${price(l90)} – ${price(h90)}`)),
-        h("div", { class: "fc-row" }, h("span", {}, "рост / падение"), h("b", {}, "50 / 50")),
+        h("div", { class: "fc-k" }, "размах с вероятностью 68%"),
+        h("div", { class: "fc-mid num" }, `${moveText(l68 / p0 - 1)} … ${moveText(h68 / p0 - 1)}`),
+        h("div", { class: "fc-band" }, h("b", { class: "num" }, `${price(l68)} – ${price(h68)}`)),
+        h("div", { class: "fc-band" }, h("span", {}, `90%: ${moveText(l90 / p0 - 1)} … ${moveText(h90 / p0 - 1)}`),
+          h("b", { class: "num" }, `${price(l90)} – ${price(h90)}`)),
         h("div", { class: "fc-row" }, h("span", {}, `выше ${price(up)}`), h("b", {}, fmtProb(probAbove(f, hz.days, p0, up)))),
         h("div", { class: "fc-row" }, h("span", {}, `ниже ${price(down)}`), h("b", {}, fmtProb(below(probAbove(f, hz.days, p0, down))))),
         flipP === null ? null : h("div", { class: "fc-row", title: flipLabel }, h("span", {}, pair.uptrend ? "ниже ур. выхода" : "выше ур. покупки"), h("b", {}, fmtProb(flipP))));
@@ -1006,6 +1010,9 @@
         h("span", { class: "range-title" }, icon("gauge"), `Прогноз цены ${coin}`),
         h("span", { class: `badge regime ${regimeCls}`, title: `Обычная для последнего года: около ${pct0(f.regime_median)} годовых` },
           icon("activity"), `Волатильность ${f.regime} · ${pct0(f.vol_year)} годовых`)),
+      h("p", { class: "fc-center" },
+        "Наиболее вероятная цена на любом сроке — текущая, ", h("b", { class: "num" }, price(p0)),
+        ": рост и падение равновероятны, направление на истории не угадала ни одна модель. Ниже — насколько далеко цена может уйти за каждый срок."),
       h("div", { class: "fc-grid" }, tiles),
       h("div", { class: "calc" },
         h("label", { for: inputId }, "Шанс, что цена будет выше или ниже уровня:"),
