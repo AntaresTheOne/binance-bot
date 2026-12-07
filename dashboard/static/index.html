@@ -382,6 +382,7 @@
   .full-chart svg { position: relative; z-index: 1; }
   .full-chart canvas.liq { position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; }
   .full-hint.liq-note { color: var(--ink-2); }
+  .full-hint b { color: var(--ink); font-weight: 650; }
   .tip .d.liq-d { margin: 8px 0 4px; }
   .full-auto { z-index: 6; position: absolute; top: 8px; right: 92px; padding: 4px 10px; min-height: 28px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--ink); font-size: 12px; cursor: pointer; }
   .full-auto:hover { background: var(--surface-3); }
@@ -1158,7 +1159,7 @@
   const TF_TO_INTERVAL = { "1h": "1h", "4h": "4h", "1d": "1d", "1w": "1w", "1mo": "1d", "3mo": "1w", "6mo": "1w", "1y": "1M" };
   const full = { pair: null, symbol: "", iv: "1d", horizon: 7, data: null, loading: false, error: "", start: 0, end: 0,
                  yManual: null, pin: null, heat: true, cache: {}, geo: null, pointer: null, drag: null, touches: new Map(), raf: 0, bt: null,
-                 liq: { on: false, days: 30, data: null, loading: false, error: "", cache: {} } };
+                 liq: { on: false, days: 30, data: null, loading: false, error: "", cache: {} }, period: "1d", fcOn: true };
   let fullDialog = null;
   const fullIv = () => FULL_INTERVALS.find((x) => x.key === full.iv);
   // Сколько свечей выбранного интервала занимает срок прогноза.
@@ -1166,7 +1167,7 @@
   // Прогноз показывается, только если он занимает от 2 до 400 свечей — иначе конус не виден или заслоняет историю.
   const hzFits = (days, iv) => days === 0 || (fcCandlesOf(days, iv) >= 2 && fcCandlesOf(days, iv) <= 400);
   const fcAvail = (pair, days) => days === 0 || Boolean(pair && pair.forecast && pair.forecast.dist && pair.forecast.horizons && pair.forecast.horizons[String(days)]);
-  const fcShown = () => full.horizon > 0 && fcAvail(full.pair, full.horizon) && hzFits(full.horizon, fullIv())
+  const fcShown = () => full.fcOn && full.horizon > 0 && fcAvail(full.pair, full.horizon) && hzFits(full.horizon, fullIv())
     && FULL_HORIZONS.some(([v]) => v === full.horizon);
   const hzLabel = (days) => (FULL_HORIZONS.find(([v]) => v === days) || [days, `${days} дн.`])[1];
   // Ближайший к `days` срок из списка полного графика, который есть в прогнозе и помещается в эти свечи (0 — без прогноза).
@@ -1258,7 +1259,7 @@
   const LIQ_DAYS = [7, 30, 90];
   // Палитра как у тепловых карт: от прозрачного фиолетового через бирюзовый к жёлтому.
   const LIQ_PALETTE = (() => {
-    const stops = [[0, [68, 1, 84, 0.0]], [0.18, [72, 35, 116, 0.5]], [0.42, [42, 120, 142, 0.72]], [0.66, [34, 168, 132, 0.84]], [0.84, [122, 209, 81, 0.9]], [1, [253, 231, 37, 0.96]]];
+    const stops = [[0, [88, 28, 135, 0.32]], [0.15, [96, 52, 160, 0.62]], [0.42, [42, 120, 142, 0.72]], [0.66, [34, 168, 132, 0.84]], [0.84, [122, 209, 81, 0.9]], [1, [253, 231, 37, 0.96]]];
     return Array.from({ length: 64 }, (_, i) => {
       const v = i / 63, k = stops.findIndex(([at]) => at >= v), [a0, c0] = stops[Math.max(0, k - 1)], [a1, c1] = stops[k];
       const f = a1 === a0 ? 0 : (v - a0) / (a1 - a0), mix = c0.map((c, j) => c + (c1[j] - c) * f);
@@ -1283,6 +1284,7 @@
       const data = { ...body, L: decode(body.longs), S: decode(body.shorts), t0: new Date(body.start).getTime(), archiveEnd: new Date(body.archive_end).getTime() };
       full.liq.data = data;
       full.liq.cache[key] = { at: Date.now(), data, error: "" };
+      if (full.data) resetView();
     } catch (error) {
       full.liq.error = String(error.message || error);
       full.liq.cache[key] = { at: Date.now(), data: null, error: full.liq.error };
@@ -1293,19 +1295,48 @@
   }
   const liqShown = () => (full.liq.on && full.liq.data && full.liq.data.symbol === full.symbol ? full.liq.data : null);
 
+  // Один общий период (те же вкладки, что в карточке): он задаёт и свечи, и срок прогноза, и окно карты ликвидаций.
+  const LIQ_BY_PERIOD = { "1h": 7, "4h": 30 };  // остальным периодам — 90 дней
+  function applyPeriod(key, reload = true) {
+    const tf = TIMEFRAMES.find((x) => x.key === key) || TIMEFRAMES[2];
+    full.period = tf.key;
+    const ivKey = TF_TO_INTERVAL[tf.key] || "1d";
+    const ivChanged = ivKey !== full.iv;
+    full.iv = ivKey;
+    full.horizon = snapHorizon(full.pair, tf.days, fullIv());
+    full.pin = null;
+    full.bt = null;
+    const days = LIQ_BY_PERIOD[tf.key] || 90;
+    const liqChanged = days !== full.liq.days;
+    full.liq.days = days;
+    tfKey = tf.key;  // карточка монеты покажет тот же период
+    try { localStorage.setItem("tf", tf.key); } catch (e) { /* хранилище недоступно */ }
+    if (!reload) return;
+    if (ivChanged || !full.data) loadFull(); else { resetView(); renderFull(); }
+    if (full.liq.on && (liqChanged || !liqShown())) loadLiq();
+  }
+  // Время -> дробный номер свечи полного графика.
+  function fullIdxOfTime(T) {
+    const d = full.data, tms = d.tms, n = tms.length, ms = fullIv().ms;
+    if (T >= tms[n - 1]) return n - 1 + (T - tms[n - 1]) / ms;
+    if (T <= tms[0]) return (T - tms[0]) / ms;
+    let a = 0, b = n - 1;
+    while (b - a > 1) { const c = (a + b) >> 1; if (tms[c] <= T) a = c; else b = c; }
+    return a + (T - tms[a]) / (tms[b] - tms[a]);
+  }
+
   function openFullChart(pair) {
     full.pair = pair;
     full.symbol = symbolOf(pair);
-    const tf = currentTf();
-    full.iv = TF_TO_INTERVAL[tf.key] || "1d";
-    full.horizon = snapHorizon(pair, tf.days, fullIv()) || snapHorizon(pair, fullIv().horizon, fullIv());
+    full.data = null;
+    applyPeriod(currentTf().key, false);
     full.pin = null;
     full.yManual = null;
     full.liq.data = null;
     full.liq.error = "";
     if (!fullDialog) {
       fullDialog = h("dialog", { class: "full", "aria-label": "Полный график" });
-      fullDialog.addEventListener("close", () => { full.pair = null; });
+      fullDialog.addEventListener("close", () => { full.pair = null; safeRender(); });
       // Esc сначала снимает выбранную точку прогноза из прошлого, потом закрывает окно.
       fullDialog.addEventListener("cancel", (evt) => { if (full.pin !== null) { evt.preventDefault(); full.pin = null; drawFull(); } });
       document.body.append(fullDialog);
@@ -1369,7 +1400,11 @@
     const hist = Math.min(n, fcC ? Math.min(iv.window, Math.max(60, fcC * 4)) : iv.window);
     const room = Math.min(0.3, 72 / plotWidth());
     full.start = n - hist;
-    full.end = full.start + (hist + fcC) / (1 - room);
+    const liq = liqShown();
+    // Вся карта ликвидаций в кадре — если она занимает хотя бы 20 свечей (на недельных и месячных она короче).
+    const liqStart = liq ? Math.floor(fullIdxOfTime(liq.t0)) - 1 : n;
+    if (liq && n - liqStart >= 20) full.start = Math.max(0, liqStart);
+    full.end = full.start + (n - full.start + fcC) / (1 - room);
     full.yManual = null;
     clampView(full.start, full.end);
   }
@@ -1407,11 +1442,6 @@
     const name = (COINS[code] || {}).name || pair.name || code;
     const iv = fullIv();
     const seg = (label, items) => h("div", { class: "tool" }, h("span", {}, label), h("div", { class: "seg", role: "group", "aria-label": label }, items));
-    const pick = (x) => {
-      full.iv = x.key;
-      if (!(full.horizon > 0 && hzFits(full.horizon, x) && fcAvail(pair, full.horizon))) full.horizon = snapHorizon(pair, x.horizon, x);
-      loadFull();
-    };
     const host = h("div", { class: "full-chart", id: "full-chart", tabindex: "0" },
       full.loading ? h("p", { class: "sub" }, "Загружаю свечи…") : full.error ? h("p", { class: "sub" }, `Не удалось загрузить: ${full.error}`) : null);
     fullDialog.replaceChildren(
@@ -1423,25 +1453,26 @@
           h("span", { class: "p num", "data-live": full.symbol, "data-value": pair.price, "data-last-close": pair.last_close }, price(pair.price))),
         h("button", { class: "icon-btn", type: "button", "aria-label": "Закрыть полный график", title: "Закрыть (Esc)", onclick: () => fullDialog.close() }, icon("close"))),
       h("div", { class: "full-tools" },
-        seg("Свечи", FULL_INTERVALS.map((x) => h("button", { type: "button", "aria-pressed": String(x.key === full.iv), onclick: () => pick(x) }, x.label))),
-        seg("Прогноз", FULL_HORIZONS.filter(([d]) => fcAvail(pair, d) && hzFits(d, iv)).map(([d, label]) => h("button", {
-          type: "button", "aria-pressed": String(d === full.horizon),
-          onclick: () => { full.horizon = d; full.pin = null; full.bt = null; if (full.data) resetView(); renderFull(); } }, label))),
-        full.data ? seg("Вид", [
-          h("button", { type: "button", title: "Показать больше свечей (−)", "aria-label": "Отдалить", onclick: () => zoomFull(1.5) }, "−"),
-          h("button", { type: "button", title: "Показать меньше свечей (+)", "aria-label": "Приблизить", onclick: () => zoomFull(1 / 1.5) }, "+"),
-          h("button", { type: "button", title: "Недавние свечи и весь прогноз (Home или двойной щелчок)", onclick: () => { resetView(); drawFull(); } }, "Недавнее"),
-          h("button", { type: "button", onclick: () => { showAll(); drawFull(); } }, "Вся история"),
+        seg("Период", TIMEFRAMES.map((x) => h("button", { type: "button", "aria-pressed": String(x.key === full.period), onclick: () => applyPeriod(x.key) }, x.label))),
+        full.data ? seg("Показать", [
+          full.horizon > 0 ? h("button", { type: "button", "aria-pressed": String(full.fcOn), title: "Конус прогноза справа от последней свечи",
+            onclick: () => { full.fcOn = !full.fcOn; full.pin = null; resetView(); renderFull(); } }, "Прогноз") : null,
           fcShown() ? h("button", { type: "button", "aria-pressed": String(full.heat), title: "Заливка: чем ярче, тем вероятнее цена в этом месте",
             onclick: () => { full.heat = !full.heat; renderFull(); } }, "Карта вероятностей") : null,
           h("button", { type: "button", "aria-pressed": String(full.liq.on), title: "Где скопились уровни принудительного закрытия позиций с плечом (оценка по открытому интересу фьючерса)",
-            onclick: () => { full.liq.on = !full.liq.on; if (full.liq.on && !liqShown()) loadLiq(); else renderFull(); } }, "Ликвидации"),
+            onclick: () => { full.liq.on = !full.liq.on; if (full.liq.on && !liqShown()) loadLiq(); else { resetView(); renderFull(); } } }, "Ликвидации"),
         ]) : null,
-        full.liq.on ? seg("Карта ликвидаций", LIQ_DAYS.map((days) => h("button", { type: "button", "aria-pressed": String(days === full.liq.days),
-          onclick: () => { full.liq.days = days; loadLiq(); } }, `${days} дн.`))) : null),
-      h("p", { class: "full-hint" }, fcShown()
-        ? "Тяните график мышью, колесо — масштаб, тяните шкалу цен справа — растянуть по высоте, шкалу времени внизу — по ширине, полосу внизу — быстрый переход. Щелчок по свече в прошлом — каким был бы прогноз оттуда и что случилось на самом деле."
-        : "Тяните график мышью, колесо — масштаб, тяните шкалу цен справа — растянуть по высоте, шкалу времени внизу — по ширине, полосу внизу — быстрый переход. Двойной щелчок — вернуть вид."),
+        full.data ? seg("Масштаб", [
+          h("button", { type: "button", title: "Показать больше свечей (−)", "aria-label": "Отдалить", onclick: () => zoomFull(1.5) }, "−"),
+          h("button", { type: "button", title: "Показать меньше свечей (+)", "aria-label": "Приблизить", onclick: () => zoomFull(1 / 1.5) }, "+"),
+          h("button", { type: "button", title: "Вернуть вид (Home или двойной щелчок)", onclick: () => { resetView(); drawFull(); } }, "Сбросить"),
+          h("button", { type: "button", onclick: () => { showAll(); drawFull(); } }, "Вся история"),
+        ]) : null),
+      h("p", { class: "full-hint" },
+        h("b", {}, [`Свечи: ${iv.label}`, fcShown() ? `прогноз на ${hzLabel(full.horizon)}` : "без прогноза",
+          full.liq.on ? `ликвидации за ${full.liq.days} дней${["1w", "1M"].includes(full.iv) ? " (последние свечи справа; подробнее — на периодах от 1 часа до 1 месяца)" : ""}` : null].filter(Boolean).join(" · ")),
+        " — тяните график мышью, колесо — масштаб, шкала цен справа — растянуть по высоте, полоса внизу — быстрый переход",
+        fcShown() ? ", щелчок по прошлой свече — прогноз оттуда." : "."),
       full.liq.on && (full.liq.loading || full.liq.error) ? h("p", { class: "full-hint liq-note" },
         full.liq.loading ? "Считаю карту ликвидаций: в первый раз скачивается архив фьючерсов Binance, это до полуминуты…" : full.liq.error) : "",
       h("div", { class: "full-body" }, host, h("aside", { class: "full-stats", id: "full-stats", "aria-live": "polite" })));
@@ -1613,7 +1644,7 @@
         const base = c * B;
         for (let b = 0; b < B; b++) {
           const ql = liq.L[base + b], qs = liq.S[base + b];
-          if (ql + qs < 10) continue;
+          if (ql + qs < 6) continue;
           const yTop = ys[b + 1], yBot = ys[b];
           if (yBot < m.t || yTop > m.t + priceH) continue;
           const v = Math.min(1, Math.sqrt(ql * ql + qs * qs) / 255);
