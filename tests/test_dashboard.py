@@ -172,6 +172,22 @@ class WeeklyRangeTest(unittest.TestCase):
         self.assertEqual(result["regime"], "высокая")
         self.assertEqual(result["until"], "2026-11-25")
 
+    def test_level_probabilities(self):
+        from forecast.live import prob_above
+
+        normal_q = [0.5, 0.68, 0.9, 0.99]
+        normal_z = [0.674, 0.994, 1.645, 2.576]  # |z| нормального распределения
+        result = {"vol_year": 0.5, "dist": {"7": {"q": normal_q, "z": normal_z}}}
+        sigma = 0.5 * np.sqrt(7 / 365)
+        p = lambda level: prob_above(result, 7, 100.0, level)
+        self.assertAlmostEqual(p(100.0), 0.5)                                   # текущая цена — 50/50
+        self.assertAlmostEqual(p(100 * np.exp(1.645 * sigma)), 0.05, places=3)  # верх 90%-го диапазона
+        self.assertAlmostEqual(p(100 * np.exp(-1.645 * sigma)), 0.95, places=3) # низ — симметрично
+        self.assertAlmostEqual(p(110.0) + (1 - p(100 / 1.1)), 2 * p(110.0))     # симметрия в логарифмах
+        self.assertGreater(p(105.0), p(110.0))                                  # дальше уровень — меньше шанс
+        self.assertAlmostEqual(p(1000.0), 0.005)                                # за краем таблицы — её последний хвост
+        self.assertIsNone(prob_above(result, 1, 100.0, 110.0))                  # нет распределения для срока
+
     def test_too_little_history_gives_no_forecast(self):
         from forecast.live import har_inputs
 

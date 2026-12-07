@@ -319,7 +319,8 @@ def fit() -> None:
     oos = [pd.read_feather(RESULTS / f"{name}_vol7.feather") for name in ("dev", "holdout")
            if (RESULTS / f"{name}_vol7.feather").exists()]
     rets = data[["date", "asset", "y_ret1"]].sort_values(["asset", "date"]).copy()
-    horizons, coverage = {}, {}
+    horizons, coverage, dist = {}, {}, {}
+    quantiles = [round(float(q), 3) for q in np.arange(0.01, 0.99, 0.01)] + [0.99, 0.995, 0.999]
     for h in (1, 3, 7, 28):
         rets[f"r{h}"] = rets.groupby("asset")["y_ret1"].transform(lambda s, h=h: s.rolling(h, min_periods=h).sum().shift(-(h - 1)))
     if oos:
@@ -328,11 +329,14 @@ def fit() -> None:
             part = oos.dropna(subset=[f"r{h}"])
             z = (part[f"r{h}"].abs() / (np.exp(part["pred"]) * np.sqrt(h / 365))).to_numpy()
             horizons[str(h)] = {"68": float(np.quantile(z, 0.68)), "90": float(np.quantile(z, 0.90))}
+            # Полное распределение |изменение| / σ: из него считается вероятность любого уровня цены.
+            dist[str(h)] = {"q": quantiles, "z": [float(np.quantile(z, q)) for q in quantiles]}
             coverage[str(h)] = len(z)
         source = f"ошибки вне выборки, {coverage['7']:,} прогнозов"
     else:
         for h in (1, 3, 7, 28):
             horizons[str(h)] = {"68": float(norm.ppf(0.84)), "90": float(norm.ppf(0.95))}
+            dist[str(h)] = {"q": quantiles, "z": [float(norm.ppf(0.5 + q / 2)) for q in quantiles]}
         source = "нормальное распределение (нет прогнозов вне выборки — сначала выполните evaluate)"
     multipliers = horizons["7"]
 
@@ -351,6 +355,7 @@ def fit() -> None:
         "rows": int(len(train)),
         "multipliers": multipliers,
         "horizons": horizons,
+        "dist": dist,
         "calibration": source,
         "regime": regime,
     }

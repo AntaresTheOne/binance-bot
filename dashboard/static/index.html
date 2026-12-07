@@ -320,22 +320,28 @@
   .badge.regime.high svg { color: var(--warning); }
   .badge.regime.calm { background: var(--good-soft); border-color: transparent; }
   .badge.regime.calm svg { color: var(--good-text); }
-  .range-bar { position: relative; height: 26px; margin: 18px 0 4px; }
-  .range-bar::before { content: ""; position: absolute; left: 0; right: 0; top: 11px; height: 4px; border-radius: 999px; background: var(--surface-3); }
-  .range-bar .b90, .range-bar .b68 { position: absolute; top: 7px; height: 12px; border-radius: 999px; }
-  .range-bar .b90 { background: color-mix(in srgb, var(--series-1) 26%, transparent); }
-  .range-bar .b68 { background: color-mix(in srgb, var(--series-1) 62%, transparent); }
-  .range-bar .anchor { position: absolute; top: 2px; width: 2px; height: 22px; margin-left: -1px; border-radius: 2px; background: var(--ink); }
-  .range-bar .now { position: absolute; top: 6px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--accent); border: 2px solid var(--surface-2); }
-  .range-bar .flip { position: absolute; top: 0; width: 2px; height: 26px; margin-left: -1px; background: var(--ink-2); }
-  .range-scale { position: relative; height: 18px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .range-scale span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
-  .range-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 12px; color: var(--ink-2); }
-  .range-legend span { display: inline-flex; align-items: center; gap: 6px; }
-  .range-legend .sw { width: 14px; height: 8px; border-radius: 999px; }
-  .range-legend .tick { width: 2px; height: 12px; background: var(--ink); border-radius: 2px; }
-  .range-legend .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
-  .range .explain { margin-top: 12px; }
+
+  .fc-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+  .fc-tile { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 11px; min-width: 0; }
+  .fc-h { display: grid; gap: 1px; font-size: 13px; }
+  .fc-h span { color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .fc-k { font-size: 11px; color: var(--muted); margin-top: 8px; }
+  .fc-mid { font-size: 19px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; }
+  .fc-band { display: grid; margin-top: 7px; font-size: 11px; color: var(--muted); }
+  .fc-band b { font-size: 12.5px; color: var(--ink); font-weight: 600; white-space: nowrap; }
+  .fc-row { display: flex; justify-content: space-between; gap: 6px; margin-top: 6px; font-size: 11.5px; color: var(--ink-2); }
+  .fc-row b { color: var(--ink); font-weight: 650; white-space: nowrap; }
+  .calc { display: grid; gap: 8px; margin-top: 14px; }
+  .calc label { font-size: 13px; font-weight: 600; }
+  .calc-input { width: 160px; min-height: 40px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink); font: inherit; font-weight: 600; }
+  .calc-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .calc-out { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .calc-cell { display: grid; gap: 1px; padding: 7px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); font-size: 11.5px; color: var(--ink-2); }
+  .calc-cell b { font-size: 13.5px; color: var(--ink); }
+  .range > .sub { margin: 12px 0 0; }
+  @media (max-width: 600px) {
+    .fc-grid, .calc-out { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
 
   /* ---------- таблицы и пустые состояния ---------- */
   .scroll-x { overflow-x: auto; }
@@ -483,6 +489,7 @@
   let tfKey = "1d";
   let showAllNews = false;
   let firstRender = true;
+  let pendingRender = false;
   try { tfKey = localStorage.getItem("tf") || "1d"; } catch (e) { /* хранилище недоступно */ }
 
   // ---------- помощники ----------
@@ -827,7 +834,7 @@
         h("div", { class: "track", role: "img", "aria-label": `Цена выше ${pair.votes} из 3 средних` }, [0, 1, 2].map((i) => h("span", { class: i < pair.votes ? "on" : "" }))),
         h("span", { class: "cap" }, `Выше ${pair.votes} из 3 средних`)),
       explain,
-      rangeBlock(pair),
+      forecastBlock(pair),
       h("div", { class: "chart", "data-pair": pair.pair }),
       tableView(pair));
   }
@@ -836,51 +843,109 @@
   const dayLocal = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short" });
   const pct0 = (v) => `${nf0.format(v * 100)}%`;
 
-  function rangeBlock(pair) {
+  const HORIZONS = [
+    { days: 1, label: "24 часа" }, { days: 3, label: "3 дня" }, { days: 7, label: "7 дней" }, { days: 28, label: "4 недели" },
+  ];
+  const calcLevels = {};
+
+  function niceStep(v) {
+    const p = Math.pow(10, Math.floor(Math.log10(v)));
+    return [1, 2, 2.5, 5, 10].map((k) => k * p).find((s) => s >= v);
+  }
+
+  // Вероятность, что через `days` дней цена будет выше `level`. Распределение симметрично
+  // (направление не прогнозируется), хвосты — из фактических ошибок модели на истории.
+  function probAbove(fc, days, p0, level) {
+    const d = fc.dist && fc.dist[String(days)];
+    if (!d || !(level > 0)) return null;
+    const sigma = fc.vol_year * Math.sqrt(days / 365);
+    const r = Math.log(level / p0);
+    const t = Math.abs(r) / sigma;
+    let inside;
+    if (t <= d.z[0]) inside = (d.q[0] * t) / d.z[0];
+    else if (t >= d.z[d.z.length - 1]) inside = d.q[d.q.length - 1];
+    else {
+      let j = 0;
+      while (d.z[j + 1] < t) j++;
+      inside = d.q[j] + ((d.q[j + 1] - d.q[j]) * (t - d.z[j])) / (d.z[j + 1] - d.z[j]);
+    }
+    const tail = (1 - inside) / 2;
+    return r >= 0 ? tail : 1 - tail;
+  }
+  const fmtProb = (p) => (p === null || Number.isNaN(p) ? "—" : p < 0.01 ? "<1%" : p > 0.99 ? ">99%" : `${Math.round(p * 100)}%`);
+  const below = (p) => (p === null ? null : 1 - p);
+
+  function forecastBlock(pair) {
     const f = pair.forecast;
     if (!f) {
       return state.forecast_status && state.forecast_status !== "ok"
-        ? h("div", { class: "range" }, h("div", { class: "range-title" }, icon("gauge"), "Ожидаемый диапазон на неделю"),
+        ? h("div", { class: "range" }, h("div", { class: "range-title" }, icon("gauge"), "Прогноз цены"),
             h("p", { class: "explain" }, state.forecast_status))
         : null;
     }
-    const [lo90, hi90] = f.bands["90"];
-    const [lo68, hi68] = f.bands["68"];
-    const span = Math.log(hi90) - Math.log(lo90);
-    const a = Math.log(lo90) - span * 0.08, b = Math.log(hi90) + span * 0.08;
-    const pos = (v) => Math.max(0, Math.min(100, ((Math.log(v) - a) / (b - a)) * 100));
-    const at = (v) => `left:${pos(v).toFixed(2)}%`;
+    const coin = pair.pair.split("/")[0];
+    const p0 = pair.price;
+    const step = niceStep(p0 * 0.05);
+    // Ближайшие круглые уровни, но не ближе половины шага к цене — иначе вероятность около 50% ничего не говорит.
+    let up = Math.ceil(p0 / step) * step;
+    if (up - p0 < step / 2) up += step;
+    let down = Math.floor(p0 / step) * step;
+    if (p0 - down < step / 2) down -= step;
+    const now = new Date(state.generated_at);
     const regimeCls = f.regime === "высокая" ? "high" : f.regime === "спокойная" ? "calm" : "";
-    const flipLabel = pair.uptrend ? "уровень выхода" : "уровень покупки";
-    let flipNote = "";
-    if (f.flip_position === "выше") flipNote = `${flipLabel[0].toUpperCase() + flipLabel.slice(1)} ≈ ${price(pair.flip_level)} — выше 90-процентного диапазона: ${pair.uptrend ? "выход" : "сигнал на покупку"} на этой неделе маловероятен.`;
-    else if (f.flip_position === "ниже") flipNote = `${flipLabel[0].toUpperCase() + flipLabel.slice(1)} ≈ ${price(pair.flip_level)} — ниже 90-процентного диапазона: ${pair.uptrend ? "выход" : "сигнал на покупку"} на этой неделе маловероятен.`;
-    else if (f.flip_position === "внутри") flipNote = `${flipLabel[0].toUpperCase() + flipLabel.slice(1)} ≈ ${price(pair.flip_level)} — внутри ожидаемого диапазона: смена сигнала на этой неделе возможна.`;
+    const flipLabel = pair.uptrend ? `ниже уровня выхода ${price(pair.flip_level)}` : `выше уровня покупки ${price(pair.flip_level)}`;
+
+    const tiles = HORIZONS.filter((hz) => f.horizons[String(hz.days)]).map((hz) => {
+      const sigma = f.vol_year * Math.sqrt(hz.days / 365);
+      const m = f.horizons[String(hz.days)];
+      const band = (k) => [p0 * Math.exp(-m[k] * sigma), p0 * Math.exp(m[k] * sigma)];
+      const [l68, h68] = band("68"), [l90, h90] = band("90");
+      const until = new Date(now.getTime() + hz.days * 86400000);
+      const flipP = pair.flip_level === null ? null
+        : pair.uptrend ? below(probAbove(f, hz.days, p0, pair.flip_level)) : probAbove(f, hz.days, p0, pair.flip_level);
+      return h("div", { class: "fc-tile" },
+        h("div", { class: "fc-h" }, h("b", {}, hz.label), h("span", {}, `к ${hz.days < 7 ? when(until.toISOString()) : dayLocal.format(until).replace(".", "")}`)),
+        h("div", { class: "fc-k" }, "наиболее вероятно"),
+        h("div", { class: "fc-mid num" }, price(p0)),
+        h("div", { class: "fc-band" }, h("span", {}, "68% вероятности"), h("b", { class: "num" }, `${price(l68)} – ${price(h68)}`)),
+        h("div", { class: "fc-band" }, h("span", {}, "90% вероятности"), h("b", { class: "num" }, `${price(l90)} – ${price(h90)}`)),
+        h("div", { class: "fc-row" }, h("span", {}, "рост / падение"), h("b", {}, "50 / 50")),
+        h("div", { class: "fc-row" }, h("span", {}, `выше ${price(up)}`), h("b", {}, fmtProb(probAbove(f, hz.days, p0, up)))),
+        h("div", { class: "fc-row" }, h("span", {}, `ниже ${price(down)}`), h("b", {}, fmtProb(below(probAbove(f, hz.days, p0, down))))),
+        flipP === null ? null : h("div", { class: "fc-row", title: flipLabel }, h("span", {}, pair.uptrend ? "ниже ур. выхода" : "выше ур. покупки"), h("b", {}, fmtProb(flipP))));
+    });
+
+    // Калькулятор: шанс, что цена окажется выше или ниже введённой.
+    const out = h("div", { class: "calc-out", "aria-live": "polite" });
+    const inputId = `calc-${coin}`;
+    const input = h("input", { id: inputId, class: "calc-input num", type: "text", inputmode: "decimal", autocomplete: "off",
+      value: calcLevels[pair.pair] ?? String(Math.round(up)) });
+    const update = () => {
+      calcLevels[pair.pair] = input.value;
+      const level = Number(String(input.value).replace(/[\s ]/g, "").replace(",", "."));
+      if (!(level > 0)) { out.replaceChildren(h("span", { class: "sub" }, "Введите цену числом, например 50000")); return; }
+      out.replaceChildren(...HORIZONS.filter((hz) => f.dist && f.dist[String(hz.days)]).map((hz) => {
+        const p = probAbove(f, hz.days, p0, level);
+        return h("div", { class: "calc-cell" }, h("span", {}, hz.label),
+          h("b", {}, `выше ${fmtProb(p)}`), h("span", {}, `ниже ${fmtProb(below(p))}`));
+      }));
+    };
+    input.addEventListener("input", update);
+    update();
 
     return h("div", { class: "range" },
       h("div", { class: "range-head" },
-        h("span", { class: "range-title" }, icon("gauge"), "Ожидаемый диапазон на неделю"),
+        h("span", { class: "range-title" }, icon("gauge"), `Прогноз цены ${coin}`),
         h("span", { class: `badge regime ${regimeCls}`, title: `Обычная для последнего года: около ${pct0(f.regime_median)} годовых` },
           icon("activity"), `Волатильность ${f.regime} · ${pct0(f.vol_year)} годовых`)),
-      h("div", { class: "range-bar", role: "img",
-        "aria-label": `К закрытию ${dayMonth.format(utcDay(f.until))}: 68% — от ${price(lo68)} до ${price(hi68)}, 90% — от ${price(lo90)} до ${price(hi90)}` },
-        h("span", { class: "b90", style: `left:${pos(lo90)}%;width:${pos(hi90) - pos(lo90)}%` }),
-        h("span", { class: "b68", style: `left:${pos(lo68)}%;width:${pos(hi68) - pos(lo68)}%` }),
-        f.flip_position === "внутри" ? h("span", { class: "flip", style: at(pair.flip_level), title: `${flipLabel}: ${price(pair.flip_level)}` }) : null,
-        h("span", { class: "anchor", style: at(f.anchor), title: `Закрытие ${dayShort.format(utcDay(f.as_of))}: ${price(f.anchor)}` }),
-        h("span", { class: "now", style: at(pair.price), title: `Сейчас: ${price(pair.price)}` })),
-      h("div", { class: "range-scale", "aria-hidden": "true" },
-        [lo90, lo68, hi68, hi90].map((v) => h("span", { style: at(v) }, price(v)))),
-      h("div", { class: "range-legend" },
-        h("span", {}, h("span", { class: "sw", style: "background:color-mix(in srgb, var(--series-1) 62%, transparent)" }), "68% вероятности"),
-        h("span", {}, h("span", { class: "sw", style: "background:color-mix(in srgb, var(--series-1) 26%, transparent)" }), "90%"),
-        h("span", {}, h("span", { class: "tick" }), `закрытие ${dayShort.format(utcDay(f.as_of))}`),
-        h("span", {}, h("span", { class: "dot" }), "цена сейчас")),
-      h("p", { class: "explain" }, `К закрытию ${dayMonth.format(utcDay(f.until))} цена с вероятностью около 68% будет от `,
-        h("b", {}, price(lo68)), " до ", h("b", {}, price(hi68)), ", около 90% — от ", h("b", {}, price(lo90)), " до ", h("b", {}, price(hi90)),
-        `. Обычный размах недели сейчас ±${nf1.format(f.vol_week * 100)}%.`),
-      h("p", { class: "sub" }, flipNote ? `${flipNote} ` : "",
-        "Направление не прогнозируется — на истории оно не предсказуемо, поэтому середина диапазона — последнее закрытие."));
+      h("div", { class: "fc-grid" }, tiles),
+      h("div", { class: "calc" },
+        h("label", { for: inputId }, "Шанс, что цена будет выше или ниже уровня:"),
+        input, out),
+      h("p", { class: "sub" },
+        `От текущей цены ${price(p0)}. Шансы роста и падения равны: направление на истории 2017–2026 не предсказывалось ни одной моделью. `,
+        "Ширина диапазонов и вероятности уровней взяты из фактических ошибок модели на истории, поэтому учитывают резкие обвалы и взлёты, которые у криптовалют случаются чаще, чем у обычных активов. ",
+        "Это оценка, а не гарантия."));
   }
 
   const EXIT = { trend_lost: "тренд закончился", stop_loss: "аварийный стоп", force_exit: "закрыта вручную", stoploss_on_exchange: "аварийный стоп" };
@@ -1022,6 +1087,8 @@
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const open = [...document.querySelectorAll("details.table-view")].map((d) => d.open);
       state = await response.json();
+      const editing = document.activeElement && document.activeElement.classList.contains("calc-input");
+      if (editing) { pendingRender = true; main.classList.remove("stale"); return; }
       render();
       document.querySelectorAll("details.table-view").forEach((d, i) => { d.open = Boolean(open[i]); });
       main.classList.remove("stale");
@@ -1040,6 +1107,10 @@
     const light = root.dataset.theme ? root.dataset.theme === "light" : matchMedia("(prefers-color-scheme: light)").matches;
     root.dataset.theme = light ? "dark" : "light";
     try { localStorage.setItem("theme", root.dataset.theme); } catch (e) { /* хранилище недоступно */ }
+  });
+
+  document.addEventListener("focusout", (e) => {
+    if (pendingRender && e.target.classList && e.target.classList.contains("calc-input")) { pendingRender = false; setTimeout(render, 0); }
   });
 
   let resizeTimer = 0;

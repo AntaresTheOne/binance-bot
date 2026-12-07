@@ -72,4 +72,27 @@ def weekly_range(model: dict, asset: str, inputs: dict, anchor: float) -> dict:
         "bands": bands,
         # Множители для других сроков (1, 3, 7, 28 дней): ширина диапазона = множитель × σ × √(срок/365).
         "horizons": model.get("horizons") or {"7": model["multipliers"]},
+        # Распределение |изменение цены| / σ по срокам — для вероятности любого уровня.
+        "dist": model.get("dist"),
     }
+
+
+def prob_above(result: dict, days: int, price_now: float, level: float) -> float | None:
+    """Вероятность, что через `days` дней цена закрытия будет выше `level`.
+
+    Распределение изменения цены считается симметричным (направление не прогнозируется),
+    а его хвосты взяты из фактических ошибок модели на истории.
+    """
+    dist = (result.get("dist") or {}).get(str(days))
+    if not dist:
+        return None
+    sigma = result["vol_year"] * np.sqrt(days / 365)
+    r = float(np.log(level / price_now))
+    t = abs(r) / sigma
+    q, z = np.array(dist["q"]), np.array(dist["z"])
+    if t <= z[0]:
+        inside = q[0] * t / z[0]
+    else:
+        inside = float(np.interp(t, z, q))  # за пределами таблицы — её последнее значение
+    tail = (1 - inside) / 2
+    return tail if r >= 0 else 1 - tail
