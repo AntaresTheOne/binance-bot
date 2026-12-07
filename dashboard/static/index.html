@@ -383,6 +383,7 @@
   .full-chart canvas.liq { position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; }
   .full-hint.liq-note { color: var(--ink-2); }
   .full-hint b { color: var(--ink); font-weight: 650; }
+  .full-hint .res-note { margin-left: 8px; color: var(--accent); }
   .tip .d.liq-d { margin: 8px 0 4px; }
   .full-auto { z-index: 6; position: absolute; top: 8px; right: 92px; padding: 4px 10px; min-height: 28px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--ink); font-size: 12px; cursor: pointer; }
   .full-auto:hover { background: var(--surface-3); }
@@ -1159,7 +1160,8 @@
   const TF_TO_INTERVAL = { "1h": "1h", "4h": "4h", "1d": "1d", "1w": "1w", "1mo": "1d", "3mo": "1w", "6mo": "1w", "1y": "1M" };
   const full = { pair: null, symbol: "", iv: "1d", horizon: 7, data: null, loading: false, error: "", start: 0, end: 0,
                  yManual: null, pin: null, heat: true, cache: {}, geo: null, pointer: null, drag: null, touches: new Map(), raf: 0, bt: null,
-                 liq: { on: false, days: 30, data: null, loading: false, error: "", cache: {} }, period: "1d", fcOn: true };
+                 liq: { on: false, days: 30, data: null, loading: false, error: "", cache: {} }, period: "1d", fcOn: true,
+                 baseIv: "1d", base: null, baseFirst: 0, baseLast: 0, chunks: {}, resTimer: 0, resLoading: false };
   let fullDialog = null;
   const fullIv = () => FULL_INTERVALS.find((x) => x.key === full.iv);
   // Сколько свечей выбранного интервала занимает срок прогноза.
@@ -1167,8 +1169,9 @@
   // Прогноз показывается, только если он занимает от 2 до 400 свечей — иначе конус не виден или заслоняет историю.
   const hzFits = (days, iv) => days === 0 || (fcCandlesOf(days, iv) >= 2 && fcCandlesOf(days, iv) <= 400);
   const fcAvail = (pair, days) => days === 0 || Boolean(pair && pair.forecast && pair.forecast.dist && pair.forecast.horizons && pair.forecast.horizons[String(days)]);
-  const fcShown = () => full.fcOn && full.horizon > 0 && fcAvail(full.pair, full.horizon) && hzFits(full.horizon, fullIv())
-    && FULL_HORIZONS.some(([v]) => v === full.horizon);
+  const baseIvObj = () => FULL_INTERVALS.find((x) => x.key === full.baseIv) || fullIv();
+  const fcShown = () => full.fcOn && full.horizon > 0 && fcAvail(full.pair, full.horizon) && hzFits(full.horizon, baseIvObj())
+    && FULL_HORIZONS.some(([v]) => v === full.horizon) && !(full.data && full.data.live === false);
   const hzLabel = (days) => (FULL_HORIZONS.find(([v]) => v === days) || [days, `${days} дн.`])[1];
   // Ближайший к `days` срок из списка полного графика, который есть в прогнозе и помещается в эти свечи (0 — без прогноза).
   function snapHorizon(pair, days, iv) {
@@ -1301,8 +1304,10 @@
     const tf = TIMEFRAMES.find((x) => x.key === key) || TIMEFRAMES[2];
     full.period = tf.key;
     const ivKey = TF_TO_INTERVAL[tf.key] || "1d";
-    const ivChanged = ivKey !== full.iv;
+    const ivChanged = ivKey !== full.baseIv || !full.base;
+    full.baseIv = ivKey;
     full.iv = ivKey;
+    if (!ivChanged) full.data = full.base;
     full.horizon = snapHorizon(full.pair, tf.days, fullIv());
     full.pin = null;
     full.bt = null;
@@ -1329,6 +1334,7 @@
     full.pair = pair;
     full.symbol = symbolOf(pair);
     full.data = null;
+    full.base = null;
     applyPeriod(currentTf().key, false);
     full.pin = null;
     full.yManual = null;
@@ -1369,7 +1375,7 @@
     }
   }
 
-  function setFullData(body, iv) {
+  function makeDataset(body, ivKey) {
     const n = body.t.length;
     const sma = (win) => {
       const out = new Array(n).fill(null);
@@ -1381,17 +1387,100 @@
       }
       return out;
     };
-    full.data = { ...body, times: body.t.map((t) => new Date(t)), tms: body.t.map((t) => Date.parse(t)), sma: iv.key === "1d" ? { 50: sma(50), 100: sma(100), 200: sma(200) } : null };
+    return { ...body, live: body.live !== false, times: body.t.map((t) => new Date(t)), tms: body.t.map((t) => Date.parse(t)),
+             sma: ivKey === "1d" ? { 50: sma(50), 100: sma(100), 200: sma(200) } : null };
+  }
+  // Свечи периода целиком (до текущего момента) — от них считаются границы прокрутки и полоса навигации.
+  function setFullData(body, iv) {
+    full.data = full.base = makeDataset(body, iv.key);
+    full.baseFirst = full.base.tms[0];
+    full.baseLast = full.base.tms[full.base.tms.length - 1];
     full.pin = null;
     full.bt = null;
     resetView();
+  }
+  const fullTimeOfIdx = (f) => {
+    const tms = full.data.tms, n = tms.length, ms = fullIv().ms;
+    if (f >= n - 1) return tms[n - 1] + (f - (n - 1)) * ms;
+    if (f <= 0) return tms[0] + f * ms;
+    const a = Math.floor(f);
+    return tms[a] + (f - a) * (tms[a + 1] - tms[a]);
+  };
+
+  // ---------- подгрузка промежуточных свечей при приближении ----------
+  // Если в кадре меньше 40 свечей периода, график переходит на более мелкие (неделя → день → 4 часа → час)
+  // и докачивает их ровно за видимый отрезок. Обратно к крупным — когда их в кадре снова 70 и больше.
+  const RES_MIN = 40, RES_BACK = 70;
+  function scheduleRes() { clearTimeout(full.resTimer); full.resTimer = setTimeout(autoRes, 250); }
+  const coversRange = (ds, a, b, ms) => Boolean(ds && ds.tms.length && ds.tms[0] <= a + ms && (ds.live || ds.tms[ds.tms.length - 1] >= b - ms));
+  async function autoRes() {
+    if (!full.data || !full.base || !full.pair || full.loading || full.resLoading) return;
+    if (full.drag) { scheduleRes(); return; }
+    const t0 = fullTimeOfIdx(full.start), t1 = fullTimeOfIdx(full.end), span = t1 - t0;
+    const options = FULL_INTERVALS.filter((x) => x.ms <= baseIvObj().ms).sort((a, b) => b.ms - a.ms);
+    const cur = fullIv();
+    let want = options.find((x) => span / x.ms >= RES_MIN) || options[options.length - 1];
+    if (want.ms > cur.ms && span / want.ms < RES_BACK) want = cur;
+    const a = Math.max(full.baseFirst, t0 - span * 0.5), b = Math.min(full.baseLast, t1 + span * 0.5);
+    if (want.key === cur.key && (want.key === full.baseIv || coversRange(full.data, a, b, want.ms))) return;
+    const key = `${full.symbol}|${want.key}`;
+    let ds = want.key === full.baseIv ? full.base : full.chunks[key];
+    if (want.key !== full.baseIv && !coversRange(ds, a, b, want.ms)) {
+      const symbol = full.symbol, live = b >= full.baseLast - want.ms;
+      const count = Math.min(1500, Math.ceil((b - a) / want.ms) + 20);
+      full.resLoading = true;
+      renderFullNote();
+      try {
+        const response = await fetch(`/api/candles?symbol=${encodeURIComponent(symbol)}&interval=${want.key}&count=${count}${live ? "" : `&end=${Math.round(b)}`}`, { cache: "no-store" });
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+        if (symbol !== full.symbol || !full.pair) return;
+        ds = mergeDataset(full.chunks[key], makeDataset(body, want.key), want);
+        full.chunks[key] = ds;
+      } catch (error) {
+        return;  // не получилось — остаёмся на текущих свечах
+      } finally {
+        full.resLoading = false;
+        renderFullNote();
+      }
+    }
+    // Пока свечи грузились, вид мог сдвинуться — переносим его по времени, а не по номерам свечей.
+    const n0 = fullTimeOfIdx(full.start), n1 = fullTimeOfIdx(full.end);
+    full.iv = want.key;
+    full.data = ds;
+    full.pin = null;
+    full.bt = null;
+    full.start = fullIdxOfTime(n0);
+    full.end = fullIdxOfTime(n1);
+    clampView(full.start, full.end);
+    renderFull();
+  }
+  // Два куска одних и тех же свечей склеиваются, если перекрываются или идут подряд; иначе остаётся новый.
+  function mergeDataset(old, fresh, iv) {
+    if (!old) return fresh;
+    const touch = fresh.tms[0] <= old.tms[old.tms.length - 1] + iv.ms * 1.5 && fresh.tms[fresh.tms.length - 1] >= old.tms[0] - iv.ms * 1.5;
+    if (!touch) return fresh;
+    const rows = new Map();
+    for (const ds of [old, fresh]) ds.t.forEach((tt, i) => rows.set(ds.tms[i], [tt, ds.o[i], ds.h[i], ds.l[i], ds.c[i], ds.v ? ds.v[i] : 0]));
+    const keys = [...rows.keys()].sort((x, y) => x - y);
+    const pick = (j) => keys.map((k) => rows.get(k)[j]);
+    const later = fresh.tms[fresh.tms.length - 1] >= old.tms[old.tms.length - 1] ? fresh : old;
+    return makeDataset({ ...later, t: pick(0), o: pick(1), h: pick(2), l: pick(3), c: pick(4), v: pick(5), live: old.live || fresh.live }, iv.key);
+  }
+  function renderFullNote() {
+    const el = document.getElementById("full-res-note");
+    if (el) el.textContent = full.resLoading ? "Подгружаю более мелкие свечи…" : "";
   }
 
   // Ширина области графика в пикселях — нужна, чтобы справа от конуса осталось место для подписей.
   const plotWidth = () => { const host = document.getElementById("full-chart"); return Math.max(240, (host ? host.clientWidth : 900) - 90); };
 
   // Вид по умолчанию: недавняя история и весь конус прогноза справа.
+  function backToBase() {
+    if (full.base && full.iv !== full.baseIv) { full.iv = full.baseIv; full.data = full.base; full.pin = null; full.bt = null; }
+  }
   function resetView() {
+    backToBase();
     const d = full.data;
     if (!d) return;
     const iv = fullIv(), n = d.t.length;
@@ -1409,6 +1498,7 @@
     clampView(full.start, full.end);
   }
   function showAll() {
+    backToBase();
     const n = full.data.t.length, fcC = fcShown() ? fcCandlesOf(full.horizon, fullIv()) : 0;
     full.yManual = null;
     clampView(0, (n + fcC) / (1 - Math.min(0.3, 72 / plotWidth())));
@@ -1416,9 +1506,14 @@
   function clampView(start, end) {
     const n = full.data.t.length;
     const fcC = fcShown() ? fcCandlesOf(full.horizon, fullIv()) : 0;
-    const maxEnd = n + fcC + Math.max(6, (end - start) * 0.35);
-    const minStart = -Math.max(2, (end - start) * 0.1);
-    let span = Math.max(12, Math.min(end - start, maxEnd - minStart));
+    const first = full.base ? fullIdxOfTime(full.baseFirst) : 0;
+    const last = full.base ? fullIdxOfTime(full.baseLast) : n - 1;
+    // Отдалять можно не дальше чем до всей истории с прогнозом и небольшими полями — иначе поля растут вместе с окном.
+    const whole = last + 1 + fcC - first;
+    let span = Math.max(12, Math.min(end - start, whole * 1.45 + 8));
+    const maxEnd = last + 1 + fcC + Math.max(6, span * 0.35);
+    const minStart = first - Math.max(2, span * 0.1);
+    span = Math.min(span, maxEnd - minStart);
     let st = Math.max(minStart, start);
     if (st + span > maxEnd) st = maxEnd - span;
     full.start = st;
@@ -1465,14 +1560,15 @@
         full.data ? seg("Масштаб", [
           h("button", { type: "button", title: "Показать больше свечей (−)", "aria-label": "Отдалить", onclick: () => zoomFull(1.5) }, "−"),
           h("button", { type: "button", title: "Показать меньше свечей (+)", "aria-label": "Приблизить", onclick: () => zoomFull(1 / 1.5) }, "+"),
-          h("button", { type: "button", title: "Вернуть вид (Home или двойной щелчок)", onclick: () => { resetView(); drawFull(); } }, "Сбросить"),
-          h("button", { type: "button", onclick: () => { showAll(); drawFull(); } }, "Вся история"),
+          h("button", { type: "button", title: "Вернуть вид (Home или двойной щелчок)", onclick: () => { resetView(); renderFull(); } }, "Сбросить"),
+          h("button", { type: "button", onclick: () => { showAll(); renderFull(); } }, "Вся история"),
         ]) : null),
       h("p", { class: "full-hint" },
-        h("b", {}, [`Свечи: ${iv.label}`, fcShown() ? `прогноз на ${hzLabel(full.horizon)}` : "без прогноза",
+        h("b", {}, [`Свечи: ${iv.label}${full.iv !== full.baseIv ? " (при приближении)" : ""}`, fcShown() ? `прогноз на ${hzLabel(full.horizon)}` : "без прогноза",
           full.liq.on ? `ликвидации за ${full.liq.days} дней${["1w", "1M"].includes(full.iv) ? " (последние свечи справа; подробнее — на периодах от 1 часа до 1 месяца)" : ""}` : null].filter(Boolean).join(" · ")),
         " — тяните график мышью, колесо — масштаб, шкала цен справа — растянуть по высоте, полоса внизу — быстрый переход",
-        fcShown() ? ", щелчок по прошлой свече — прогноз оттуда." : "."),
+        fcShown() ? ", щелчок по прошлой свече — прогноз оттуда." : ".",
+        h("span", { id: "full-res-note", class: "res-note" }, full.resLoading ? "Подгружаю более мелкие свечи…" : "")),
       full.liq.on && (full.liq.loading || full.liq.error) ? h("p", { class: "full-hint liq-note" },
         full.liq.loading ? "Считаю карту ликвидаций: в первый раз скачивается архив фьючерсов Binance, это до полуминуты…" : full.liq.error) : "",
       h("div", { class: "full-body" }, host, h("aside", { class: "full-stats", id: "full-stats", "aria-live": "polite" })));
@@ -1777,21 +1873,24 @@
       svg.append(s("text", { x: m.l + iw + 2 + (m.r - 4) / 2, y: lastY + 4, "text-anchor": "middle", style: "fill:var(--accent-ink);font-weight:700" }, price(anchor)));
     }
 
-    // Полоса навигации: вся история и окно текущего вида.
-    const navEnd = n + fcC * 1.08 + 2;
-    const navX = (idx) => m.l + (idx / navEnd) * iw;
+    // Полоса навигации: вся история периода и окно текущего вида (по времени — свечи в кадре могут быть мельче).
+    const nb = full.base || d, nn = nb.tms.length;
+    const navT0 = nb.tms[0], navT1 = nb.tms[nn - 1] + (showFc ? hz * DAY * 1.08 : 0) + 2 * baseIvObj().ms;
+    const navXT = (T) => m.l + ((T - navT0) / (navT1 - navT0)) * iw;
+    const navX = (idx) => navXT(timeOfIdx(idx));
+    const navIdxAt = (px) => idxOfTime(navT0 + ((px - m.l) / iw) * (navT1 - navT0));
     {
       svg.append(s("rect", { x: m.l, y: navTop, width: iw, height: navH, rx: 6, fill: "var(--surface-2)", stroke: "var(--border)" }));
-      const stride = Math.max(1, Math.ceil(n / iw));
+      const stride = Math.max(1, Math.ceil(nn / iw));
       let nlo = Infinity, nhi = -Infinity;
-      for (let i = 0; i < n; i += stride) { nlo = Math.min(nlo, d.c[i]); nhi = Math.max(nhi, d.c[i]); }
+      for (let i = 0; i < nn; i += stride) { nlo = Math.min(nlo, nb.c[i]); nhi = Math.max(nhi, nb.c[i]); }
       const nlog = nhi / nlo > 3, nt = (v) => (nlog ? Math.log(v) : v);
       const ny = (v) => navTop + navH - 5 - ((nt(v) - nt(nlo)) / (nt(nhi) - nt(nlo) || 1)) * (navH - 10);
       let path = "";
-      for (let i = 0; i < n; i += stride) path += `${i ? "L" : "M"}${navX(i).toFixed(1)},${ny(d.c[i]).toFixed(1)}`;
-      path += `L${navX(n - 1).toFixed(1)},${ny(d.c[n - 1]).toFixed(1)}`;
+      for (let i = 0; i < nn; i += stride) path += `${i ? "L" : "M"}${navXT(nb.tms[i]).toFixed(1)},${ny(nb.c[i]).toFixed(1)}`;
+      path += `L${navXT(nb.tms[nn - 1]).toFixed(1)},${ny(nb.c[nn - 1]).toFixed(1)}`;
       svg.append(s("path", { d: path, fill: "none", stroke: "var(--ink-2)", "stroke-width": 1.2, opacity: 0.8 }));
-      if (showFc) svg.append(s("rect", { x: navX(n - 1), y: navTop + 1, width: Math.max(1, navX(n - 1 + fcC) - navX(n - 1)), height: navH - 2, fill: "var(--series-1)", opacity: 0.18 }));
+      if (showFc) svg.append(s("rect", { x: navXT(nb.tms[nn - 1]), y: navTop + 1, width: Math.max(1, navXT(nb.tms[nn - 1] + hz * DAY) - navXT(nb.tms[nn - 1])), height: navH - 2, fill: "var(--series-1)", opacity: 0.18 }));
       const wx0 = Math.max(m.l, navX(full.start)), wx1 = Math.min(m.l + iw, navX(full.end));
       svg.append(s("rect", { x: wx0, y: navTop, width: Math.max(4, wx1 - wx0), height: navH, rx: 6, fill: "var(--accent)", "fill-opacity": 0.14, stroke: "var(--accent)", "stroke-width": 1.5 }));
       for (const hx of [wx0, wx1]) svg.append(s("rect", { x: hx - 3, y: navTop + navH / 2 - 9, width: 6, height: 18, rx: 3, fill: "var(--accent)" }));
@@ -1813,9 +1912,10 @@
 
     const fmtT = (t) => (intraday ? when(t.toISOString()) : iv.key === "1M" ? monthYear.format(t) : dayf.format(t));
     full.geo = { W, H, m, iw, priceH, volTop, volBase, timeTop, navTop, navH, ppc, x, idxAt, y, yToPrice, ty, fromT, lo, hi, logScale,
-                 navX, navEnd, n, cross, crossV, crossH, yTagBox, yTagText, xTagBox, xTagText, tip, host, bars, group, smaVis, fmtT,
+                 navX, navIdxAt, navSpan: navT1 - navT0, idxOfTime, n, cross, crossV, crossH, yTagBox, yTagText, xTagBox, xTagText, tip, host, bars, group, smaVis, fmtT,
                  showFc, fcC, dd, anchor, anchorTime, daysOf, timeAt, timeOfIdx, liq };
     if (full.pointer && !full.drag) hoverFull(...full.pointer);
+    scheduleRes();
     drawFullStats(Math.max(0, Math.floor(full.start + 0.5)), Math.min(n, Math.ceil(full.end - 0.5)), pinInfo);
   }
 
@@ -1924,12 +2024,12 @@
         const a = g.navX(full.start), b = g.navX(full.end);
         let mode = Math.abs(px - a) < 8 ? "nav-left" : Math.abs(px - b) < 8 ? "nav-right" : "nav-move";
         if (mode === "nav-move" && (px < a || px > b)) {
-          const half = (full.end - full.start) / 2, at = ((px - g.m.l) / g.iw) * g.navEnd;
+          const half = (full.end - full.start) / 2, at = g.navIdxAt(px);
           clampView(at - half, at + half);
           base.start = full.start; base.end = full.end;
           scheduleDraw();
         }
-        full.drag = { ...base, mode };
+        full.drag = { ...base, mode, t0: g.timeOfIdx(base.start), t1: g.timeOfIdx(base.end) };
       } else {
         full.drag = { ...base, mode: zone === "yaxis" ? "yscale" : zone === "xaxis" ? "xscale" : "pan" };
       }
@@ -1976,10 +2076,10 @@
         const span = (drag.end - drag.start) * Math.exp(-dx * 0.006);
         clampView(drag.end - span, drag.end);
       } else {
-        const shift = (dx / g.iw) * g.navEnd;
-        if (drag.mode === "nav-move") clampView(drag.start + shift, drag.end + shift);
-        if (drag.mode === "nav-left") clampView(Math.min(drag.start + shift, drag.end - 12), drag.end);
-        if (drag.mode === "nav-right") clampView(drag.start, Math.max(drag.end + shift, drag.start + 12));
+        const dT = (dx / g.iw) * g.navSpan;
+        if (drag.mode === "nav-move") clampView(g.idxOfTime(drag.t0 + dT), g.idxOfTime(drag.t1 + dT));
+        if (drag.mode === "nav-left") clampView(Math.min(g.idxOfTime(drag.t0 + dT), drag.end - 12), drag.end);
+        if (drag.mode === "nav-right") clampView(drag.start, Math.max(g.idxOfTime(drag.t1 + dT), drag.start + 12));
       }
       scheduleDraw();
     });
@@ -2009,8 +2109,7 @@
     host.addEventListener("pointerleave", () => { if (!full.drag && full.geo) { full.pointer = null; full.geo.cross.style.display = "none"; full.geo.tip.style.display = "none"; } });
     host.addEventListener("dblclick", (evt) => {
       const [px, py] = pt(evt);
-      if (zoneAt(px, py) === "yaxis") full.yManual = null; else resetView();
-      drawFull();
+      if (zoneAt(px, py) === "yaxis") { full.yManual = null; drawFull(); } else { resetView(); renderFull(); }
     });
     host.addEventListener("wheel", (evt) => {
       const g = full.geo;
@@ -2037,7 +2136,7 @@
       const keys = {
         ArrowLeft: () => panFull(-Math.max(1, span * 0.08)), ArrowRight: () => panFull(Math.max(1, span * 0.08)),
         ArrowUp: () => zoomFull(1 / 1.25), ArrowDown: () => zoomFull(1.25), "+": () => zoomFull(1 / 1.25), "=": () => zoomFull(1 / 1.25),
-        "-": () => zoomFull(1.25), Home: () => { resetView(); drawFull(); }, End: () => { resetView(); drawFull(); },
+        "-": () => zoomFull(1.25), Home: () => { resetView(); renderFull(); }, End: () => { resetView(); renderFull(); },
       };
       if (keys[evt.key]) { keys[evt.key](); evt.preventDefault(); }
     });
@@ -2091,8 +2190,8 @@
         item(`Ниже ${price(down)}`, fmtProb(below(pDown))),
         pair.flip_level ? item(pair.uptrend ? "Ниже уровня выхода" : "Выше уровня покупки", fmtProb(pair.uptrend
           ? below(chanceAbove(fc, dd, p0, hz, pair.flip_level)) : chanceAbove(fc, dd, p0, hz, pair.flip_level)), price(pair.flip_level)) : null);
-      const bt = backtestFull();
-      if (bt.total >= 30) {
+      const bt = full.iv === full.baseIv ? backtestFull() : null;
+      if (bt && bt.total >= 30) {
         parts.push(h("h4", {}, "Как прогноз попадал раньше"),
           item("Внутри 68%", fmtProb(bt.in68), "должно быть около 68%"),
           item("Внутри 90%", fmtProb(bt.in90), "должно быть около 90%"),

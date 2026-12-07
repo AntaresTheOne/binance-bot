@@ -60,11 +60,11 @@ def asset(symbol: str) -> JSONResponse:
 
 
 @app.get("/api/candles")
-def candles(symbol: str, interval: str = "1d", count: int = 1000) -> JSONResponse:
-    """Свечи за длинный период — для полноэкранного графика."""
+def candles(symbol: str, interval: str = "1d", count: int = 1000, end: int | None = None) -> JSONResponse:
+    """Свечи за длинный период — для полноэкранного графика; end (мс) — кусок истории до этого момента."""
     try:
         with _market_lock:
-            payload = market_candles(symbol, interval, count, _cache)
+            payload = market_candles(symbol, interval, count, _cache, end_ms=end)
     except Exception:
         return JSONResponse({"error": "Свечи недоступны: нет связи с зеркалом Binance"}, status_code=503, headers=NO_STORE)
     if payload is None:

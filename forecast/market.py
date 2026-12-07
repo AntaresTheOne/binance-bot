@@ -116,9 +116,9 @@ def history(symbol: str, interval: str, days: int) -> pd.DataFrame:
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 
 
-def recent(symbol: str, interval: str, count: int) -> pd.DataFrame:
-    """Последние `count` свечей, запрашиваются кусками по 1000 от конца к началу."""
-    frames, end = [], None
+def recent(symbol: str, interval: str, count: int, end_ms: int | None = None) -> pd.DataFrame:
+    """Последние `count` свечей (до `end_ms`, если задан), запрашиваются кусками по 1000 от конца к началу."""
+    frames, end = [], end_ms
     while count > 0:
         frame = klines(symbol, interval, min(1000, count), end_ms=end)
         if frame.empty:

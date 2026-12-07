@@ -373,6 +373,27 @@ class FullChartTest(unittest.TestCase):
         self.assertIs(market_candles("BTCUSDT", "1d", 99999, cache, lambda: LISTING, history), payload)
         json.dumps(payload)
 
+    def test_past_window_for_zoomed_in_candles(self):
+        from dashboard.data import market_candles
+
+        asked = []
+
+        def history(symbol, interval, count, end_ms=None):
+            asked.append((interval, count, end_ms))
+            end = datetime.fromtimestamp(end_ms / 1000, timezone.utc) if end_ms else datetime.now(timezone.utc)
+            return kline_frame(count, timedelta(hours=1), end - timedelta(hours=1))
+
+        cache = MarketCache()
+        end_ms = int(datetime(2021, 5, 1, tzinfo=timezone.utc).timestamp() * 1000)
+        payload = market_candles("BTCUSDT", "1h", 300, cache, lambda: LISTING, history, end_ms=end_ms)
+        self.assertEqual(asked, [("1h", 300, end_ms)])                # окно в прошлом, а не последние свечи
+        self.assertFalse(payload["live"])
+        self.assertTrue(payload["t"][-1].startswith("2021-04-30"))
+        market_candles("BTCUSDT", "1h", 300, cache, lambda: LISTING, history, end_ms=end_ms)
+        self.assertEqual(len(asked), 1)                               # прошлое кэшируется
+        market_candles("BTCUSDT", "1h", 300, cache, lambda: LISTING, history, end_ms=10 ** 15)
+        self.assertEqual(asked[-1], ("1h", 300, None))               # время из будущего — просто последние свечи
+
     def test_bad_requests_are_rejected(self):
         from dashboard.data import market_candles
 

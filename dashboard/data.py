@@ -696,28 +696,35 @@ def market_asset(symbol: str, cache: MarketCache, paths: Paths | None = None, no
 INTERVALS = {"1h": 5000, "4h": 3000, "1d": 4000, "1w": 1000, "1M": 200}  # сколько свечей можно запросить
 
 
-def market_candles(symbol: str, interval: str, count: int, cache: MarketCache, listing=None, history=None) -> dict | None:
-    """Свечи любой пары из списка за длинный период — для полноэкранного графика."""
+def market_candles(symbol: str, interval: str, count: int, cache: MarketCache, listing=None, history=None,
+                   end_ms: int | None = None) -> dict | None:
+    """Свечи любой пары из списка за длинный период — для полноэкранного графика.
+
+    end_ms — свечи до этого момента (кусок истории для приближения на старых датах); без него — до текущей.
+    """
     symbol = symbol.upper()
     if interval not in INTERVALS or not _SYMBOL_RE.match(symbol):
         return None
     if symbol not in {row["symbol"] for row in market_universe(cache, listing)}:
         return None
     count = max(10, min(int(count), INTERVALS[interval]))
-    key = ("candles", symbol, interval, count)
+    now = pd.Timestamp(utcnow())
+    if end_ms is not None and not (1_483_228_800_000 <= int(end_ms) < now.timestamp() * 1000):  # с 2017 года и в прошлом
+        end_ms = None
+    key = ("candles", symbol, interval, count, end_ms)
     cached = cache.assets.get(key)
-    if cached and time.monotonic() - cached[0] < 60:
+    if cached and time.monotonic() - cached[0] < (60 if end_ms is None else 3600):
         return cached[1]
     from forecast import market
 
-    frame = (history or market.recent)(symbol, interval, count)
+    fetch = history or market.recent
+    frame = fetch(symbol, interval, count, end_ms=int(end_ms)) if end_ms is not None else fetch(symbol, interval, count)
     if frame.empty:
         return None
-    now = pd.Timestamp(utcnow())
     last_close = frame["close_time"].iloc[-1]
     partial = bool(last_close > now)
     payload = candle_payload(ohlc(frame), count, now if partial else last_close, partial)
-    payload.update({"symbol": symbol, "interval": interval})
+    payload.update({"symbol": symbol, "interval": interval, "live": end_ms is None})
     cache.assets[key] = (time.monotonic(), payload)
     return payload
 
