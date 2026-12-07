@@ -1166,7 +1166,15 @@
   // Прогноз показывается, только если он занимает от 2 до 400 свечей — иначе конус не виден или заслоняет историю.
   const hzFits = (days, iv) => days === 0 || (fcCandlesOf(days, iv) >= 2 && fcCandlesOf(days, iv) <= 400);
   const fcAvail = (pair, days) => days === 0 || Boolean(pair && pair.forecast && pair.forecast.dist && pair.forecast.horizons && pair.forecast.horizons[String(days)]);
-  const fcShown = () => full.horizon > 0 && fcAvail(full.pair, full.horizon) && hzFits(full.horizon, fullIv());
+  const fcShown = () => full.horizon > 0 && fcAvail(full.pair, full.horizon) && hzFits(full.horizon, fullIv())
+    && FULL_HORIZONS.some(([v]) => v === full.horizon);
+  const hzLabel = (days) => (FULL_HORIZONS.find(([v]) => v === days) || [days, `${days} дн.`])[1];
+  // Ближайший к `days` срок из списка полного графика, который есть в прогнозе и помещается в эти свечи (0 — без прогноза).
+  function snapHorizon(pair, days, iv) {
+    const ok = FULL_HORIZONS.map(([v]) => v).filter((v) => v > 0 && fcAvail(pair, v) && hzFits(v, iv));
+    if (!ok.length || !(days > 0)) return 0;
+    return ok.reduce((best, v) => (Math.abs(Math.log(v / days)) < Math.abs(Math.log(best / days)) ? v : best), ok[0]);
+  }
 
   // Распределение |z| ближайшего откалиброванного срока и обратная к нему функция:
   // по ним считаются границы любой вероятности на любой момент внутри срока.
@@ -1290,7 +1298,7 @@
     full.symbol = symbolOf(pair);
     const tf = currentTf();
     full.iv = TF_TO_INTERVAL[tf.key] || "1d";
-    full.horizon = hzFits(tf.days, fullIv()) && fcAvail(pair, tf.days) ? tf.days : fcAvail(pair, fullIv().horizon) ? fullIv().horizon : 0;
+    full.horizon = snapHorizon(pair, tf.days, fullIv()) || snapHorizon(pair, fullIv().horizon, fullIv());
     full.pin = null;
     full.yManual = null;
     full.liq.data = null;
@@ -1401,7 +1409,7 @@
     const seg = (label, items) => h("div", { class: "tool" }, h("span", {}, label), h("div", { class: "seg", role: "group", "aria-label": label }, items));
     const pick = (x) => {
       full.iv = x.key;
-      if (!(hzFits(full.horizon, x) && fcAvail(pair, full.horizon))) full.horizon = fcAvail(pair, x.horizon) ? x.horizon : 0;
+      if (!(full.horizon > 0 && hzFits(full.horizon, x) && fcAvail(pair, full.horizon))) full.horizon = snapHorizon(pair, x.horizon, x);
       loadFull();
     };
     const host = h("div", { class: "full-chart", id: "full-chart", tabindex: "0" },
@@ -1449,7 +1457,17 @@
     return out.length >= 3 ? out : niceTicks(lo, hi, 5);
   }
 
+  // Ошибка рисования не должна оставлять пустое окно: показываем её текст вместо графика.
   function drawFull() {
+    try {
+      drawFullInner();
+    } catch (error) {
+      const host = document.getElementById("full-chart");
+      if (host) host.replaceChildren(h("p", { class: "sub" }, `Не удалось нарисовать график: ${error.message}. Выберите другие свечи или срок прогноза.`));
+      console.error(error);
+    }
+  }
+  function drawFullInner() {
     const host = document.getElementById("full-chart");
     const d = full.data;
     if (!host || !d || !full.pair) return;
@@ -1654,7 +1672,7 @@
       }
       gPrice.append(s("line", { x1: xa, x2: xEnd, y1: y(anchor), y2: y(anchor), stroke: "var(--ink)", "stroke-width": 1.6, "stroke-dasharray": "6 4" }));
       gPrice.append(s("line", { x1: xEnd, x2: xEnd, y1: m.t, y2: m.t + priceH, stroke: "var(--axis)", "stroke-width": 1, opacity: 0.7 }));
-      if (xa + 120 < m.l + iw) svg.append(s("text", { class: "levellabel", x: xa + 8, y: m.t + 14 }, `прогноз на ${FULL_HORIZONS.find(([v]) => v === hz)[1]} →`));
+      if (xa + 120 < m.l + iw) svg.append(s("text", { class: "levellabel", x: xa + 8, y: m.t + 14 }, `прогноз на ${hzLabel(hz)} →`));
       if (xEnd > m.l && xEnd < m.l + iw - 8) {
         const placed = [];
         [[0.9, 1, "95%"], [0.5, 1, "75%"], [null, 0, "50%"], [0.5, 0, "25%"], [0.9, 0, "5%"]].forEach(([central, side, tag]) => {
@@ -2030,7 +2048,7 @@
       const step = niceStep(p0 * 0.05);
       let up = Math.ceil(p0 / step) * step; if (up - p0 < step / 2) up += step;
       let down = Math.floor(p0 / step) * step; if (p0 - down < step / 2) down -= step;
-      const label = FULL_HORIZONS.find(([v]) => v === hz)[1];
+      const label = hzLabel(hz);
       const pUp = chanceAbove(fc, dd, p0, hz, up), pDown = chanceAbove(fc, dd, p0, hz, down);
       parts.push(
         h("h4", {}, `Прогноз на ${label}`),
