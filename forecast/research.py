@@ -318,23 +318,29 @@ def fit() -> None:
     # прогнозную волатильность (прогноз сделан вне выборки, на дату начала срока).
     oos = [pd.read_feather(RESULTS / f"{name}_vol7.feather") for name in ("dev", "holdout")
            if (RESULTS / f"{name}_vol7.feather").exists()]
-    rets = data[["date", "asset", "y_ret1"]].sort_values(["asset", "date"]).copy()
+    from .live import HORIZON_DAYS, effective_sigma
+
+    rets = data[["date", "asset", "y_ret1", "px_ret_1"]].sort_values(["asset", "date"]).copy()
+    # Обычная волатильность на дату t — только по прошлому: медиана 30-дневной за предыдущий год.
+    rets["vol_long"] = rets.groupby("asset")["px_ret_1"].transform(
+        lambda s: (s.rolling(30, min_periods=20).std() * np.sqrt(365)).rolling(365, min_periods=180).median())
     horizons, coverage, dist = {}, {}, {}
     quantiles = [round(float(q), 3) for q in np.arange(0.01, 0.99, 0.01)] + [0.99, 0.995, 0.999]
-    for h in (1, 3, 7, 28):
+    for h in HORIZON_DAYS:
         rets[f"r{h}"] = rets.groupby("asset")["y_ret1"].transform(lambda s, h=h: s.rolling(h, min_periods=h).sum().shift(-(h - 1)))
     if oos:
         oos = pd.concat(oos, ignore_index=True).merge(rets, on=["date", "asset"])
-        for h in (1, 3, 7, 28):
-            part = oos.dropna(subset=[f"r{h}"])
-            z = (part[f"r{h}"].abs() / (np.exp(part["pred"]) * np.sqrt(h / 365))).to_numpy()
+        for h in HORIZON_DAYS:
+            part = oos.dropna(subset=[f"r{h}"] + (["vol_long"] if h > 30 else []))
+            sigma = np.array([effective_sigma(np.exp(p), v, h) for p, v in zip(part["pred"], part["vol_long"])])
+            z = (part[f"r{h}"].abs() / sigma).to_numpy()
             horizons[str(h)] = {"68": float(np.quantile(z, 0.68)), "90": float(np.quantile(z, 0.90))}
             # Полное распределение |изменение| / σ: из него считается вероятность любого уровня цены.
             dist[str(h)] = {"q": quantiles, "z": [float(np.quantile(z, q)) for q in quantiles]}
             coverage[str(h)] = len(z)
         source = f"ошибки вне выборки, {coverage['7']:,} прогнозов"
     else:
-        for h in (1, 3, 7, 28):
+        for h in HORIZON_DAYS:
             horizons[str(h)] = {"68": float(norm.ppf(0.84)), "90": float(norm.ppf(0.95))}
             dist[str(h)] = {"q": quantiles, "z": [float(norm.ppf(0.5 + q / 2)) for q in quantiles]}
         source = "нормальное распределение (нет прогнозов вне выборки — сначала выполните evaluate)"
@@ -365,9 +371,83 @@ def fit() -> None:
     print(f"  обучена на {len(train):,} неделях по {payload['trained_until']}")
     print(f"  калибровка: {source}")
     for h, m in horizons.items():
-        print(f"  срок {h:>2} дн.: 68% — ±{m['68']:.2f}σ, 90% — ±{m['90']:.2f}σ (у нормального распределения ±0,99σ и ±1,64σ)")
+        print(f"  срок {h:>3} дн.: 68% — ±{m['68']:.2f}σ, 90% — ±{m['90']:.2f}σ (у нормального распределения ±0,99σ и ±1,64σ), "
+              f"прогнозов {coverage.get(h, 0):,}")
     for asset, r in regime.items():
         print(f"  {asset}: волатильность за последний год — 20% дней ниже {r['p20']:.0%}, медиана {r['p50']:.0%}, 20% выше {r['p80']:.0%} годовых")
+
+
+def universe_check(top_crypto: int = 15, top_stocks: int = 10, days: int = 400) -> None:
+    """Годится ли модель, обученная на BTC и ETH, для других монет и акций: попадание в диапазоны за год."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import market
+    from .live import FEATURES, load_model
+
+    model = load_model(F.RAW.parent / "weekly_range_model.json")
+    listing = market.universe()
+    crypto = [a for a in listing if a["kind"] == "crypto" and a["base"] not in ("BTC", "ETH")][:top_crypto]
+    stocks = [a for a in listing if a["kind"] == "stock"][: top_stocks * 3]
+    chosen = crypto + stocks
+
+    def one(asset: dict) -> pd.DataFrame | None:
+        hourly = market.history(asset["symbol"], "1h", days)
+        if len(hourly) < 24 * 120:
+            return None  # меньше четырёх месяцев истории — не оцениваем
+        hourly = hourly.sort_values("date")
+        r = np.log(hourly["close"]).diff()
+        day = hourly["date"].dt.floor("D")
+        var = (r ** 2).groupby(day).sum().where(r.groupby(day).count() >= 20)
+        close = hourly.groupby(day)["close"].last()
+        frame = pd.DataFrame({"var": var, "close": close}).iloc[1:-1]
+        x = pd.DataFrame({
+            "px_lrv1": 0.5 * np.log(frame["var"] * 365),
+            "px_lrv7": 0.5 * np.log(frame["var"].rolling(7, min_periods=5).mean() * 365),
+            "px_lrv30": 0.5 * np.log(frame["var"].rolling(30, min_periods=20).mean() * 365),
+            "is_eth": 0.0,
+        })[FEATURES]
+        sigma = np.exp(model["intercept"] + x.to_numpy() @ np.array(model["coef"]))
+        lc = np.log(frame["close"])
+        out = pd.DataFrame({"sigma": sigma, "r1": lc.shift(-1) - lc, "r7": lc.shift(-7) - lc}, index=frame.index)
+        out = out.replace([np.inf, -np.inf], np.nan).dropna()
+        out["kind"], out["name"] = asset["kind"], asset["name"]
+        return out
+
+    with ThreadPoolExecutor(4) as pool:
+        frames = [f for f in pool.map(one, chosen) if f is not None]
+    data = pd.concat(frames)
+    data = data[data["kind"].eq("crypto") | data["name"].isin(data.loc[data["kind"] == "stock", "name"].unique()[:top_stocks])]
+    rows = {}
+    for kind, part in data.groupby("kind"):
+        row = {"бумаг": part["name"].nunique(), "наблюдений": len(part)}
+        for h in (1, 7):
+            z = part[f"r{h}"].abs() / (part["sigma"] * np.sqrt(h / 365))
+            m = model["horizons"][str(h)]
+            row[f"{h} дн.: в 68%"] = (z <= m["68"]).mean() * 100
+            row[f"{h} дн.: в 90%"] = (z <= m["90"]).mean() * 100
+        rows["монеты" if kind == "crypto" else "акции и фонды"] = row
+    pd.set_option("display.width", 200, "display.float_format", "{:.1f}".format)
+    print(f"Попадание в диапазоны модели BTC/ETH за последние {days} дней (должно быть около 68% и 90%):\n")
+    print(pd.DataFrame(rows).T.to_string())
+    print("\nМонеты:", ", ".join(data.loc[data["kind"] == "crypto", "name"].unique()))
+    print("Акции:", ", ".join(data.loc[data["kind"] == "stock", "name"].unique()))
+
+    # Поправка ширины для каждого вида: во сколько раз диапазон нужно расширить, чтобы попадание
+    # было 68% и 90%. Монеты почти не требуют поправки, токены акций — требуют.
+    path = F.RAW.parent / "weekly_range_model.json"
+    scales = {}
+    for kind, part in data.groupby("kind"):
+        ratios = []
+        for h in (1, 7):
+            z = part[f"r{h}"].abs() / (part["sigma"] * np.sqrt(h / 365))
+            m = model["horizons"][str(h)]
+            ratios += [np.quantile(z, 0.68) / m["68"], np.quantile(z, 0.90) / m["90"]]
+        scales[kind] = round(float(np.mean(ratios)), 3)
+    scales["crypto"] = max(1.0, scales.get("crypto", 1.0))  # BTC и ETH откалиброваны на своей истории
+    model["kind_scale"] = scales
+    model["kind_scale_note"] = f"по {len(data):,} наблюдениям за {days} дней на популярных монетах и токенах акций"
+    path.write_text(json.dumps(model, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"\nПоправка ширины диапазона сохранена в модель: {scales}")
 
 
 def evaluate() -> None:

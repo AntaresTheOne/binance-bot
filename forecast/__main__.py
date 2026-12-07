@@ -25,6 +25,9 @@ def main() -> int:
     elif command in ("study", "evaluate", "holdout", "fit"):
         from . import research
         getattr(research, command)()
+    elif command == "universe":
+        from .research import universe_check
+        universe_check()
     else:
         print(__doc__)
         return 2

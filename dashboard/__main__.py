@@ -11,13 +11,15 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 
-from .data import MarketCache, build_state
+from .data import MarketCache, build_state, market_asset, market_universe
 
 STATIC = Path(__file__).resolve().parent / "static"
 
 app = FastAPI(title="Панель робота", docs_url=None, redoc_url=None, openapi_url=None)
 _cache = MarketCache()
 _lock = threading.Lock()
+_market_lock = threading.Lock()
+NO_STORE = {"Cache-Control": "no-store"}
 
 
 @app.get("/")
@@ -29,7 +31,31 @@ def index() -> FileResponse:
 def state() -> JSONResponse:
     with _lock:
         payload = build_state(cache=_cache)
-    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+    return JSONResponse(payload, headers=NO_STORE)
+
+
+@app.get("/api/universe")
+def universe() -> JSONResponse:
+    """Все пары к USDT на споте Binance: монеты и токенизированные акции."""
+    try:
+        with _market_lock:
+            rows = market_universe(_cache)
+    except Exception:
+        return JSONResponse({"error": "Список пар недоступен: нет связи с зеркалом Binance"}, status_code=503, headers=NO_STORE)
+    return JSONResponse(rows, headers=NO_STORE)
+
+
+@app.get("/api/asset")
+def asset(symbol: str) -> JSONResponse:
+    """Свечи, сигнал и прогноз для одной пары из списка."""
+    try:
+        with _market_lock:
+            payload = market_asset(symbol, _cache)
+    except Exception:
+        return JSONResponse({"error": "Данные по паре недоступны: нет связи с зеркалом Binance"}, status_code=503, headers=NO_STORE)
+    if payload is None:
+        return JSONResponse({"error": "Такой пары к USDT нет на споте Binance"}, status_code=404, headers=NO_STORE)
+    return JSONResponse(payload, headers=NO_STORE)
 
 
 def main() -> None:

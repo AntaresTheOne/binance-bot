@@ -48,6 +48,11 @@ class MarketCache:
     source: str = ""
     hourly_fetched_at: float = 0.0
     hourly: dict = field(default_factory=dict)
+    monthly_fetched_at: float = 0.0
+    monthly: dict = field(default_factory=dict)
+    universe_fetched_at: float = 0.0
+    universe: list = field(default_factory=list)
+    assets: dict = field(default_factory=dict)  # символ -> (время, данные)
 
 
 def utcnow() -> datetime:
@@ -60,7 +65,7 @@ def iso(value: datetime | None) -> str | None:
 
 # ---------- рынок ----------
 
-def fetch_daily(pair: str, limit: int = 700, timeout: float = 15.0) -> pd.DataFrame:
+def fetch_daily(pair: str, limit: int = 1000, timeout: float = 15.0) -> pd.DataFrame:
     """Дневные свечи с официального зеркала публичных данных Binance."""
     response = requests.get(
         KLINES_URL,
@@ -100,7 +105,27 @@ def fetch_hourly(pair: str, limit: int = 1000, timeout: float = 15.0) -> pd.Data
     })
 
 
-CANDLE_LIMITS = {"1h": 168, "4h": 180, "1d": 180, "1w": 104}  # 7 дней, 30 дней, полгода, 2 года
+def fetch_monthly(pair: str, limit: int = 100, timeout: float = 15.0) -> pd.DataFrame:
+    """Месячные свечи — для графика с прогнозом на год. Текущий месяц приходит незаконченным."""
+    response = requests.get(
+        KLINES_URL,
+        params={"symbol": pair.replace("/", ""), "interval": "1M", "limit": limit},
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    rows = response.json()
+    return pd.DataFrame({
+        "date": pd.to_datetime([r[0] for r in rows], unit="ms", utc=True),
+        "open": [float(r[1]) for r in rows],
+        "high": [float(r[2]) for r in rows],
+        "low": [float(r[3]) for r in rows],
+        "close": [float(r[4]) for r in rows],
+        "close_time": pd.to_datetime([r[6] for r in rows], unit="ms", utc=True),
+    })
+
+
+# Свечей каждого размера в данных панели; график берёт из них нужное окно.
+CANDLE_LIMITS = {"1h": 168, "4h": 180, "1d": 365, "1w": 140, "1M": 72}
 
 
 def ohlc(frame: pd.DataFrame) -> pd.DataFrame:
@@ -156,6 +181,14 @@ def hourly_candles(frame: pd.DataFrame, now: datetime) -> dict:
     }
 
 
+def monthly_candles(frame: pd.DataFrame, now: datetime) -> dict:
+    frame = ohlc(frame)
+    last_close_time = frame["close_time"].iloc[-1]
+    partial = bool(last_close_time > pd.Timestamp(now))
+    end = pd.Timestamp(now) if partial else last_close_time
+    return {"1M": candle_payload(frame, CANDLE_LIMITS["1M"], end, partial)}
+
+
 def get_hourly(pairs: list[str], cache: MarketCache, fetch=fetch_hourly) -> dict:
     if cache.hourly and time.monotonic() - cache.hourly_fetched_at < MARKET_TTL and set(pairs) <= set(cache.hourly):
         return cache.hourly
@@ -170,8 +203,30 @@ def get_hourly(pairs: list[str], cache: MarketCache, fetch=fetch_hourly) -> dict
     return frames
 
 
-def weekly_forecast(pair: dict, hourly: pd.DataFrame | None, model: dict | None, now: datetime) -> dict | None:
-    """Ожидаемый диапазон цены через неделю от последнего закрытия дня (направление не прогнозируется)."""
+def get_monthly(pairs: list[str], cache: MarketCache, fetch=fetch_monthly) -> dict:
+    if cache.monthly and time.monotonic() - cache.monthly_fetched_at < MARKET_TTL and set(pairs) <= set(cache.monthly):
+        return cache.monthly
+    frames = {}
+    for pair in pairs:
+        try:
+            frames[pair] = fetch(pair)
+        except Exception:
+            continue
+    if frames:
+        cache.monthly, cache.monthly_fetched_at = frames, time.monotonic()
+    return frames
+
+
+def width_scale(model: dict, base: str, kind: str) -> float:
+    """BTC и ETH откалиброваны на своей истории; для остальных — поправка, измеренная на популярных монетах и акциях."""
+    if base in ("BTC", "ETH"):
+        return 1.0
+    return float((model.get("kind_scale") or {}).get(kind, 1.0))
+
+
+def weekly_forecast(pair: dict, hourly: pd.DataFrame | None, model: dict | None, now: datetime,
+                    daily: pd.DataFrame | None = None, kind: str = "crypto") -> dict | None:
+    """Прогноз диапазонов цены от последнего закрытия дня (направление не прогнозируется)."""
     if model is None or hourly is None or hourly.empty:
         return None
     today = pd.Timestamp(now).floor("D")
@@ -179,10 +234,16 @@ def weekly_forecast(pair: dict, hourly: pd.DataFrame | None, model: dict | None,
     if inputs is None:
         return None
     asset = pair["pair"].split("/")[0]
-    result = forecast_live.weekly_range(model, asset, inputs, pair["last_close"])
+    scale = width_scale(model, asset, kind)
+    vol_long = None
+    if daily is not None and len(daily) > 60:
+        closed = daily[daily["close_time"] <= now] if "close_time" in daily else daily
+        vol_long = forecast_live.long_run_vol(closed["close"])
+    result = forecast_live.weekly_range(model, asset, inputs, pair["last_close"], scale=scale, vol_long=vol_long)
     low, high = result["bands"]["90"]
     level = pair["flip_level"]
     result["flip_position"] = None if level is None else ("выше" if level > high else "ниже" if level < low else "внутри")
+    result["width_scale"] = scale
     return result
 
 
@@ -448,7 +509,8 @@ def headline(pairs: list[dict], trades: dict, news: dict, bot: dict) -> dict:
 
 
 def build_state(paths: Paths | None = None, cache: MarketCache | None = None,
-                now: datetime | None = None, fetch=fetch_daily, fetch_hours=fetch_hourly) -> dict:
+                now: datetime | None = None, fetch=fetch_daily, fetch_hours=fetch_hourly,
+                fetch_months=fetch_monthly) -> dict:
     paths = paths or Paths()
     cache = cache if cache is not None else MarketCache()
     now = now or utcnow()
@@ -464,10 +526,14 @@ def build_state(paths: Paths | None = None, cache: MarketCache | None = None,
 
     model = forecast_live.load_model(paths.forecast_model)
     hourly = get_hourly([p["pair"] for p in pairs], cache, fetch_hours) if pairs else {}
+    monthly = get_monthly([p["pair"] for p in pairs], cache, fetch_months) if pairs else {}
     for pair in pairs:
-        pair["forecast"] = weekly_forecast(pair, hourly.get(pair["pair"]), model, now)
+        pair["forecast"] = weekly_forecast(pair, hourly.get(pair["pair"]), model, now, frames.get(pair["pair"]))
+        pair.update({"kind": "crypto", "name": pair["pair"].split("/")[0], "robot": True})
         if pair["pair"] in hourly:
             pair["candles"].update(hourly_candles(hourly[pair["pair"]], now))
+        if pair["pair"] in monthly:
+            pair["candles"].update(monthly_candles(monthly[pair["pair"]], now))
     if model is None:
         forecast_status = "Модель диапазона не обучена: выполните python -m forecast fit"
     elif pairs and all(p["forecast"] is None for p in pairs):
@@ -511,3 +577,66 @@ def build_state(paths: Paths | None = None, cache: MarketCache | None = None,
         "trades": trades,
         "news": news,
     }
+
+
+# ---------- рынок: любые монеты и токенизированные акции ----------
+
+ASSET_TTL = 120   # секунд, сколько держать данные по выбранной монете
+ASSET_CACHE_SIZE = 40
+_SYMBOL_RE = re.compile(r"^[A-Z0-9]{2,20}USDT$")
+
+
+def market_universe(cache: MarketCache, listing=None) -> list[dict]:
+    """Все пары к USDT на споте Binance: монеты и токенизированные акции, по обороту."""
+    if cache.universe and time.monotonic() - cache.universe_fetched_at < MARKET_TTL:
+        return cache.universe
+    from forecast import market
+
+    rows = (listing or market.universe)()
+    if rows:
+        cache.universe, cache.universe_fetched_at = rows, time.monotonic()
+    return rows
+
+
+def market_asset(symbol: str, cache: MarketCache, paths: Paths | None = None, now: datetime | None = None,
+                 fetch=fetch_daily, fetch_hours=fetch_hourly, fetch_months=fetch_monthly, listing=None) -> dict | None:
+    """Свечи, сигнал по правилу стратегии и прогноз для любой пары из списка. None — пары нет в списке."""
+    paths = paths or Paths()
+    now = now or utcnow()
+    symbol = symbol.upper()
+    if not _SYMBOL_RE.match(symbol):
+        return None
+    known = {row["symbol"]: row for row in market_universe(cache, listing)}
+    if symbol not in known:
+        return None
+    cached = cache.assets.get(symbol)
+    if cached and time.monotonic() - cached[0] < ASSET_TTL:
+        return cached[1]
+
+    info = known[symbol]
+    pair = f"{info['base']}/USDT"
+    daily = fetch(pair)
+    payload = pair_signal(pair, daily, now)
+    model = forecast_live.load_model(paths.forecast_model)
+    try:
+        hourly = fetch_hours(pair)
+    except Exception:
+        hourly = None
+    payload["forecast"] = weekly_forecast(payload, hourly, model, now, daily, info["kind"])
+    if hourly is not None and not hourly.empty:
+        payload["candles"].update(hourly_candles(hourly, now))
+    try:
+        payload["candles"].update(monthly_candles(fetch_months(pair), now))
+    except Exception:
+        pass
+    payload.update({"symbol": symbol, "name": info["name"], "kind": info["kind"], "robot": False,
+                    "change_pct": info["change_pct"], "volume_usd": info["volume_usd"],
+                    "generated_at": iso(now),
+                    "forecast_status": "ok" if payload["forecast"] else (
+                        "Модель диапазона не обучена: выполните python -m forecast fit" if model is None
+                        else "Мало часовой истории для прогноза (нужно хотя бы 30 дней)")})
+    cache.assets[symbol] = (time.monotonic(), payload)
+    if len(cache.assets) > ASSET_CACHE_SIZE:
+        oldest = min(cache.assets, key=lambda key: cache.assets[key][0])
+        cache.assets.pop(oldest, None)
+    return payload

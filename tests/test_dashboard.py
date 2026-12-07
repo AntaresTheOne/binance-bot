@@ -20,6 +20,10 @@ from news_guard.store import Store  # noqa: E402
 NOW = datetime(2026, 11, 19, 12, 0, tzinfo=timezone.utc)
 
 
+def no_network(pair):
+    raise OSError("в тестах сеть не используется")
+
+
 def candles(closes: list[float], end: datetime = NOW) -> pd.DataFrame:
     """Дневные свечи, последняя из которых ещё не закрыта."""
     start = end.replace(hour=0, minute=0) - timedelta(days=len(closes) - 1)
@@ -76,7 +80,7 @@ class StateTest(unittest.TestCase):
         self.fetch = lambda pair: candles([100 + i for i in range(260)])
 
     def state(self):
-        return build_state(self.paths, MarketCache(), NOW, self.fetch)
+        return build_state(self.paths, MarketCache(), NOW, self.fetch, no_network, no_network)
 
     def test_works_with_nothing_but_config(self):
         state = self.state()
@@ -89,7 +93,7 @@ class StateTest(unittest.TestCase):
     def test_survives_market_outage(self):
         def broken(pair):
             raise OSError("нет сети")
-        state = build_state(self.paths, MarketCache(), NOW, broken)
+        state = build_state(self.paths, MarketCache(), NOW, broken, no_network, no_network)
         self.assertEqual(state["pairs"], [])
         self.assertEqual(state["market_source"], "нет данных о ценах")
 
@@ -200,7 +204,7 @@ class CandlesTest(unittest.TestCase):
 
         daily = candles([100 + i for i in range(260)])
         out = daily_candles(daily, NOW)
-        self.assertEqual(len(out["1d"]["t"]), 180)
+        self.assertEqual(len(out["1d"]["t"]), 259)                  # все 259 закрытых дней (лимит — 365)
         self.assertEqual(out["1d"]["c"][-1], 358.0)                 # последний закрытый день
         self.assertEqual(out["1w"]["c"][-1], out["1d"]["c"][-1])    # неделя заканчивается тем же днём
         self.assertTrue(out["1w"]["partial"])                       # 19.11.2026 — четверг, неделя не закончилась
@@ -223,7 +227,7 @@ class CandlesTest(unittest.TestCase):
 class DashboardForecastTest(StateTest):
     def test_forecast_in_state(self):
         self.paths.forecast_model.write_text(json.dumps(MODEL), encoding="utf-8")
-        state = build_state(self.paths, MarketCache(), NOW, self.fetch, lambda pair: hourly_prices(40, 0.002))
+        state = build_state(self.paths, MarketCache(), NOW, self.fetch, lambda pair: hourly_prices(40, 0.002), no_network)
         self.assertEqual(state["forecast_status"], "ok")
         forecast = state["pairs"][0]["forecast"]
         self.assertEqual(forecast["regime"], "спокойная")
@@ -232,7 +236,7 @@ class DashboardForecastTest(StateTest):
         json.dumps(state)
 
     def test_missing_model_is_explained(self):
-        state = build_state(self.paths, MarketCache(), NOW, self.fetch, lambda pair: hourly_prices(40, 0.002))
+        state = build_state(self.paths, MarketCache(), NOW, self.fetch, lambda pair: hourly_prices(40, 0.002), no_network)
         self.assertIsNone(state["pairs"][0]["forecast"])
         self.assertIn("python -m forecast fit", state["forecast_status"])
 
@@ -242,9 +246,83 @@ class DashboardForecastTest(StateTest):
         def broken(pair):
             raise OSError("нет сети")
 
-        state = build_state(self.paths, MarketCache(), NOW, self.fetch, broken)
+        state = build_state(self.paths, MarketCache(), NOW, self.fetch, broken, no_network)
         self.assertIsNone(state["pairs"][0]["forecast"])
         self.assertEqual(state["forecast_status"], "Нет свежих часовых цен для прогноза")
+
+
+class HorizonTest(unittest.TestCase):
+    def test_long_horizons_revert_to_usual_volatility(self):
+        from forecast.live import effective_sigma
+
+        week = effective_sigma(0.9, 0.4, 7)
+        self.assertAlmostEqual(week, 0.9 * np.sqrt(7 / 365))           # до месяца — текущая волатильность
+        year = effective_sigma(0.9, 0.4, 365)
+        self.assertLess(year, 0.9 * np.sqrt(1.0))                       # за год — ближе к обычной
+        self.assertGreater(year, 0.4 * np.sqrt(1.0))
+        self.assertAlmostEqual(effective_sigma(0.5, None, 365), 0.5)    # нет обычной — берётся текущая
+
+    def test_long_run_volatility(self):
+        from forecast.live import long_run_vol
+
+        rng = np.random.default_rng(1)
+        close = pd.Series(100 * np.exp(np.cumsum(rng.normal(0, 0.02, 500))))
+        self.assertAlmostEqual(long_run_vol(close), 0.02 * np.sqrt(365), delta=0.05)
+        self.assertIsNone(long_run_vol(close.head(40)))                 # мало истории
+
+
+class MarketClassifyTest(unittest.TestCase):
+    def info(self, base, groups):
+        return {"baseAsset": base, "permissionSets": [["SPOT", *groups]]}
+
+    def test_kinds(self):
+        from forecast.market import classify, display_name
+
+        coin_groups = ["TRD_GRP_015", "TRD_GRP_016"]
+        ticker = {"lastPrice": "130", "highPrice": "135", "lowPrice": "128"}
+        self.assertEqual(classify(self.info("NVDAB", ["TRD_GRP_017"]), ticker), "stock")
+        self.assertEqual(classify(self.info("BNB", coin_groups), ticker), "crypto")     # монета с «B» на конце
+        self.assertEqual(classify(self.info("ARB", coin_groups), ticker), "crypto")
+        self.assertEqual(classify(self.info("PAXG", coin_groups), ticker), "stock")     # золото — к акциям и фондам
+        self.assertIsNone(classify(self.info("EUR", coin_groups), ticker))              # фиатная валюта
+        self.assertIsNone(classify(self.info("BTCUP", coin_groups), ticker))            # токен с плечом
+        stable = {"lastPrice": "1.0001", "highPrice": "1.0004", "lowPrice": "0.9998"}
+        self.assertIsNone(classify(self.info("FDUSD", coin_groups), stable))             # стейблкоин
+        self.assertEqual(display_name("NVDAB", "stock"), "NVDA")
+        self.assertEqual(display_name("PAXG", "stock"), "PAXG")
+
+
+LISTING = [
+    {"symbol": "BTCUSDT", "base": "BTC", "name": "BTC", "kind": "crypto", "price": 358.0, "change_pct": 1.0, "volume_usd": 1e9},
+    {"symbol": "NVDABUSDT", "base": "NVDAB", "name": "NVDA", "kind": "stock", "price": 358.0, "change_pct": -1.0, "volume_usd": 1e7},
+]
+
+
+class MarketAssetTest(StateTest):
+    def asset(self, symbol, cache=None):
+        from dashboard.data import market_asset
+
+        self.paths.forecast_model.write_text(json.dumps({**MODEL, "kind_scale": {"crypto": 1.04, "stock": 1.13}}), encoding="utf-8")
+        return market_asset(symbol, cache or MarketCache(), self.paths, NOW, self.fetch,
+                            lambda pair: hourly_prices(40, 0.002), no_network, lambda: LISTING)
+
+    def test_any_listed_pair(self):
+        stock = self.asset("nvdabusdt")
+        self.assertEqual((stock["name"], stock["kind"], stock["robot"]), ("NVDA", "stock", False))
+        self.assertEqual(stock["forecast"]["width_scale"], 1.13)   # поправка для токенов акций
+        self.assertEqual(set(stock["candles"]), {"1d", "1w", "1h", "4h"})  # месячных нет — сеть недоступна
+        btc = self.asset("BTCUSDT")
+        self.assertEqual(btc["forecast"]["width_scale"], 1.0)      # BTC откалиброван на своей истории
+        json.dumps(stock)
+
+    def test_unknown_or_malformed_symbols_are_rejected(self):
+        for symbol in ("SOLUSDT", "../../etc/passwd", "BTC", "BTCUSDT; DROP"):
+            self.assertIsNone(self.asset(symbol))
+
+    def test_cached_between_calls(self):
+        cache = MarketCache()
+        first = self.asset("BTCUSDT", cache)
+        self.assertIs(self.asset("BTCUSDT", cache), first)
 
 
 if __name__ == "__main__":
