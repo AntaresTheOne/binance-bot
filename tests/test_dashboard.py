@@ -397,5 +397,75 @@ class FullChartTest(unittest.TestCase):
         self.assertEqual(market_prices(["SOLUSDT"], MarketCache(), lambda: LISTING, tickers), {})
 
 
+def futures_frame(closes, oi, buy_share=0.5, start=datetime(2026, 11, 1, tzinfo=timezone.utc)):
+    dates = pd.date_range(start, periods=len(closes), freq="5min")
+    closes = np.asarray(closes, float)
+    return pd.DataFrame({"date": dates, "high": closes * 1.001, "low": closes * 0.999, "close": closes,
+                         "volume": 100.0, "taker_buy_volume": 100.0 * buy_share, "oi": np.asarray(oi, float)})
+
+
+class LiquidationTest(unittest.TestCase):
+    def run_model(self, frame, extra=None):
+        from forecast.liquidations import simulate
+
+        return simulate(frame, frame["date"].iloc[0], pd.Timedelta(hours=1), bins=200, extra=extra)
+
+    def test_new_positions_create_levels_on_both_sides(self):
+        frame = futures_frame([100.0] * 24, [1000.0] * 12 + [1100.0] * 12, buy_share=0.75)
+        r = self.run_model(frame)
+        longs, shorts, centers = r["now_longs"], r["now_shorts"], r["centers"]
+        self.assertAlmostEqual(longs.sum() + shorts.sum(), 100 * 100.0, delta=1)   # 100 монет по 100 $
+        self.assertAlmostEqual(longs.sum() / (longs.sum() + shorts.sum()), 0.75, places=2)
+        self.assertTrue((centers[longs > 0] < 100).all())   # длинные ликвидируются ниже цены
+        self.assertTrue((centers[shorts > 0] > 100).all())  # короткие — выше
+        self.assertAlmostEqual(float(centers[longs > 0].min()), 100 * (1 - 1 / 10 + 0.004), delta=0.6)  # самое далёкое — плечо 10x
+
+    def test_price_reaching_a_level_liquidates_it(self):
+        closes = [100.0] * 12 + [85.0] * 12   # падение на 15% проходит все уровни длинных
+        frame = futures_frame(closes, [1000.0] * 6 + [1100.0] * 18, buy_share=1.0)
+        r = self.run_model(frame)
+        self.assertEqual(r["now_longs"].sum(), 0)
+        self.assertGreater(r["longs"][0].sum(), 0)          # в первый час уровни были
+
+    def test_closed_positions_shrink_levels(self):
+        frame = futures_frame([100.0] * 24, [1000.0] * 6 + [1100.0] * 6 + [1050.0] * 12)
+        r = self.run_model(frame)
+        self.assertAlmostEqual(r["now_longs"].sum() + r["now_shorts"].sum(), 100 * 100.0 * 1050 / 1100, delta=1)
+
+    def test_after_the_archive_levels_are_only_removed(self):
+        frame = futures_frame([100.0] * 24, [1000.0] * 12 + [1100.0] * 12, buy_share=0.5)
+        extra = futures_frame([100.0, 92.0, 99.0], [0, 0, 0], start=frame["date"].iloc[-1] + pd.Timedelta(minutes=5))
+        r = self.run_model(frame, extra)
+        centers = r["centers"]
+        self.assertEqual(r["now_longs"][centers >= 92.0 * 0.999].sum(), 0)  # 25x, 50x, 100x закрыты
+        self.assertGreater(r["now_longs"].sum(), 0)                          # 10x (≈90,4) остался
+        self.assertEqual(len(r["times"]), len(r["longs"]))
+
+    def test_dashboard_wrapper(self):
+        from dashboard.data import market_liquidations
+        from forecast.liquidations import NoFutures
+
+        frame = futures_frame([100.0 + (i % 7) for i in range(400)], np.linspace(1000, 1400, 400))
+
+        def archive(symbol, days):
+            if symbol == "NVDABUSDT":
+                raise NoFutures(symbol)
+            return frame
+
+        def spot(*args):
+            raise OSError("нет сети")
+
+        cache = MarketCache()
+        payload = market_liquidations("btcusdt", 7, cache, lambda: LISTING, archive, spot)
+        self.assertEqual(payload["symbol"], "BTCUSDT")
+        self.assertEqual(len(payload["edges"]), payload["bins"] + 1)
+        import base64
+        self.assertEqual(len(base64.b64decode(payload["longs"])), payload["columns"] * payload["bins"])
+        json.dumps(payload)
+        self.assertIn("error", market_liquidations("NVDABUSDT", 7, cache, lambda: LISTING, archive, spot))
+        self.assertIsNone(market_liquidations("BTCUSDT", 5, cache, lambda: LISTING, archive, spot))
+        self.assertIsNone(market_liquidations("SOLUSDT", 7, cache, lambda: LISTING, archive, spot))
+
+
 if __name__ == "__main__":
     unittest.main()

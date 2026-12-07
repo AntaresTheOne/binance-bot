@@ -722,6 +722,40 @@ def market_candles(symbol: str, interval: str, count: int, cache: MarketCache, l
     return payload
 
 
+LIQUIDATION_WINDOWS = {7: 15, 30: 60, 90: 240}  # дней -> минут в столбце карты
+
+
+def market_liquidations(symbol: str, days: int, cache: MarketCache, listing=None, archive=None, spot=None) -> dict | None:
+    """Карта ликвидаций для пары с бессрочным фьючерсом. None — нет такой пары или окна;
+    {"error": ...} — у пары нет фьючерса в архиве Binance."""
+    from forecast import liquidations, market
+
+    symbol = symbol.upper()
+    if days not in LIQUIDATION_WINDOWS or not _SYMBOL_RE.match(symbol):
+        return None
+    if symbol not in {row["symbol"] for row in market_universe(cache, listing)}:
+        return None
+    key = ("liquidations", symbol, days)
+    cached = cache.assets.get(key)
+    if cached and time.monotonic() - cached[0] < 600:
+        return cached[1]
+    try:
+        frame = (archive or liquidations.archive_frame)(symbol, days + 7)
+    except liquidations.NoFutures:
+        payload = {"error": "У этой пары нет бессрочного фьючерса на Binance — ликвидаций нет."}
+        cache.assets[key] = (time.monotonic(), payload)
+        return payload
+    archive_end = frame["date"].iloc[-1] + liquidations.STEP
+    behind = int((pd.Timestamp(utcnow()) - archive_end) / liquidations.STEP) + 2
+    try:
+        extra = (spot or market.recent)(symbol, "5m", max(2, min(1000, behind)))
+    except Exception:
+        extra = None  # без свежих свечей карта просто заканчивается на конце архива
+    payload = liquidations.heatmap(symbol, days, LIQUIDATION_WINDOWS[days], frame=frame, extra=extra)
+    cache.assets[key] = (time.monotonic(), payload)
+    return payload
+
+
 def market_prices(symbols: list[str], cache: MarketCache, listing=None, tickers=None) -> dict:
     """Текущие цены и изменение за сутки — для живого обновления чисел на странице."""
     known = {row["symbol"] for row in market_universe(cache, listing)}

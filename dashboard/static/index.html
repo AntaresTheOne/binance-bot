@@ -379,7 +379,11 @@
   .full-chart { position: relative; min-height: 0; outline: none; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
   .full-chart svg { display: block; user-select: none; }
   .full-chart:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 8px; }
-  .full-auto { position: absolute; top: 8px; right: 92px; padding: 4px 10px; min-height: 28px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--ink); font-size: 12px; cursor: pointer; }
+  .full-chart svg { position: relative; z-index: 1; }
+  .full-chart canvas.liq { position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; }
+  .full-hint.liq-note { color: var(--ink-2); }
+  .tip .d.liq-d { margin: 8px 0 4px; }
+  .full-auto { z-index: 6; position: absolute; top: 8px; right: 92px; padding: 4px 10px; min-height: 28px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--ink); font-size: 12px; cursor: pointer; }
   .full-auto:hover { background: var(--surface-3); }
   .tip .r.hint { color: var(--muted); font-size: 11.5px; margin-top: 4px; }
   .full-stats .verdict { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; font-weight: 600; font-size: 13px; }
@@ -1153,7 +1157,8 @@
   const FULL_HORIZONS = [[0, "нет"], [1, "24 часа"], [3, "3 дня"], [7, "7 дней"], [28, "4 недели"], [91, "3 месяца"], [182, "6 месяцев"], [365, "1 год"]];
   const TF_TO_INTERVAL = { "1h": "1h", "4h": "4h", "1d": "1d", "1w": "1w", "1mo": "1d", "3mo": "1w", "6mo": "1w", "1y": "1M" };
   const full = { pair: null, symbol: "", iv: "1d", horizon: 7, data: null, loading: false, error: "", start: 0, end: 0,
-                 yManual: null, pin: null, heat: true, cache: {}, geo: null, pointer: null, drag: null, touches: new Map(), raf: 0, bt: null };
+                 yManual: null, pin: null, heat: true, cache: {}, geo: null, pointer: null, drag: null, touches: new Map(), raf: 0, bt: null,
+                 liq: { on: false, days: 30, data: null, loading: false, error: "", cache: {} } };
   let fullDialog = null;
   const fullIv = () => FULL_INTERVALS.find((x) => x.key === full.iv);
   // Сколько свечей выбранного интервала занимает срок прогноза.
@@ -1241,6 +1246,45 @@
     return full.bt;
   }
 
+  // ---------- карта ликвидаций ----------
+  const LIQ_DAYS = [7, 30, 90];
+  // Палитра как у тепловых карт: от прозрачного фиолетового через бирюзовый к жёлтому.
+  const LIQ_PALETTE = (() => {
+    const stops = [[0, [68, 1, 84, 0.0]], [0.18, [72, 35, 116, 0.5]], [0.42, [42, 120, 142, 0.72]], [0.66, [34, 168, 132, 0.84]], [0.84, [122, 209, 81, 0.9]], [1, [253, 231, 37, 0.96]]];
+    return Array.from({ length: 64 }, (_, i) => {
+      const v = i / 63, k = stops.findIndex(([at]) => at >= v), [a0, c0] = stops[Math.max(0, k - 1)], [a1, c1] = stops[k];
+      const f = a1 === a0 ? 0 : (v - a0) / (a1 - a0), mix = c0.map((c, j) => c + (c1[j] - c) * f);
+      return `rgba(${Math.round(mix[0])},${Math.round(mix[1])},${Math.round(mix[2])},${mix[3].toFixed(3)})`;
+    });
+  })();
+  const usdM = (v) => (v >= 1e9 ? `$${nf1.format(v / 1e9)} млрд` : v >= 1e6 ? `$${nf0.format(v / 1e6)} млн` : `$${nf0.format(v / 1e3)} тыс.`);
+
+  async function loadLiq() {
+    const key = `${full.symbol}|${full.liq.days}`;
+    const hit = full.liq.cache[key];
+    if (hit && Date.now() - hit.at < 600e3) { full.liq.data = hit.data; full.liq.error = hit.error; renderFull(); return; }
+    full.liq.loading = true;
+    full.liq.error = "";
+    full.liq.data = null;
+    renderFull();
+    try {
+      const response = await fetch(`/api/liquidations?symbol=${encodeURIComponent(full.symbol)}&days=${full.liq.days}`, { cache: "no-store" });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+      const decode = (b64) => Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+      const data = { ...body, L: decode(body.longs), S: decode(body.shorts), t0: new Date(body.start).getTime(), archiveEnd: new Date(body.archive_end).getTime() };
+      full.liq.data = data;
+      full.liq.cache[key] = { at: Date.now(), data, error: "" };
+    } catch (error) {
+      full.liq.error = String(error.message || error);
+      full.liq.cache[key] = { at: Date.now(), data: null, error: full.liq.error };
+    } finally {
+      full.liq.loading = false;
+      renderFull();
+    }
+  }
+  const liqShown = () => (full.liq.on && full.liq.data && full.liq.data.symbol === full.symbol ? full.liq.data : null);
+
   function openFullChart(pair) {
     full.pair = pair;
     full.symbol = symbolOf(pair);
@@ -1249,6 +1293,8 @@
     full.horizon = hzFits(tf.days, fullIv()) && fcAvail(pair, tf.days) ? tf.days : fcAvail(pair, fullIv().horizon) ? fullIv().horizon : 0;
     full.pin = null;
     full.yManual = null;
+    full.liq.data = null;
+    full.liq.error = "";
     if (!fullDialog) {
       fullDialog = h("dialog", { class: "full", "aria-label": "Полный график" });
       fullDialog.addEventListener("close", () => { full.pair = null; });
@@ -1258,6 +1304,7 @@
     }
     fullDialog.showModal();
     loadFull();
+    if (full.liq.on) loadLiq();
   }
 
   async function loadFull() {
@@ -1295,7 +1342,7 @@
       }
       return out;
     };
-    full.data = { ...body, times: body.t.map((t) => new Date(t)), sma: iv.key === "1d" ? { 50: sma(50), 100: sma(100), 200: sma(200) } : null };
+    full.data = { ...body, times: body.t.map((t) => new Date(t)), tms: body.t.map((t) => Date.parse(t)), sma: iv.key === "1d" ? { 50: sma(50), 100: sma(100), 200: sma(200) } : null };
     full.pin = null;
     full.bt = null;
     resetView();
@@ -1379,10 +1426,16 @@
           h("button", { type: "button", onclick: () => { showAll(); drawFull(); } }, "Вся история"),
           fcShown() ? h("button", { type: "button", "aria-pressed": String(full.heat), title: "Заливка: чем ярче, тем вероятнее цена в этом месте",
             onclick: () => { full.heat = !full.heat; renderFull(); } }, "Карта вероятностей") : null,
-        ]) : null),
+          h("button", { type: "button", "aria-pressed": String(full.liq.on), title: "Где скопились уровни принудительного закрытия позиций с плечом (оценка по открытому интересу фьючерса)",
+            onclick: () => { full.liq.on = !full.liq.on; if (full.liq.on && !liqShown()) loadLiq(); else renderFull(); } }, "Ликвидации"),
+        ]) : null,
+        full.liq.on ? seg("Карта ликвидаций", LIQ_DAYS.map((days) => h("button", { type: "button", "aria-pressed": String(days === full.liq.days),
+          onclick: () => { full.liq.days = days; loadLiq(); } }, `${days} дн.`))) : null),
       h("p", { class: "full-hint" }, fcShown()
         ? "Тяните график мышью, колесо — масштаб, тяните шкалу цен справа — растянуть по высоте, шкалу времени внизу — по ширине, полосу внизу — быстрый переход. Щелчок по свече в прошлом — каким был бы прогноз оттуда и что случилось на самом деле."
         : "Тяните график мышью, колесо — масштаб, тяните шкалу цен справа — растянуть по высоте, шкалу времени внизу — по ширине, полосу внизу — быстрый переход. Двойной щелчок — вернуть вид."),
+      full.liq.on && (full.liq.loading || full.liq.error) ? h("p", { class: "full-hint liq-note" },
+        full.liq.loading ? "Считаю карту ликвидаций: в первый раз скачивается архив фьючерсов Binance, это до полуминуты…" : full.liq.error) : "",
       h("div", { class: "full-body" }, host, h("aside", { class: "full-stats", id: "full-stats", "aria-live": "polite" })));
     attachFullEvents(host);
     if (full.data && !full.loading) requestAnimationFrame(() => { if (full.data) { clampView(full.start, full.end); drawFull(); } });
@@ -1419,6 +1472,22 @@
     const anchor = d.c[n - 1], anchorTime = new Date(d.end);
     const daysOf = (f) => (f * iv.ms) / DAY;
     const timeAt = (idx) => (idx <= n - 1 ? d.times[Math.max(0, Math.round(idx))] : new Date(d.times[n - 1].getTime() + (idx - (n - 1)) * iv.ms));
+    // Время -> дробный номер свечи (свечи идут неравномерно только у месячных), и обратно.
+    const tms = d.tms;
+    const idxOfTime = (T) => {
+      if (T >= tms[n - 1]) return n - 1 + (T - tms[n - 1]) / iv.ms;
+      if (T <= tms[0]) return (T - tms[0]) / iv.ms;
+      let a = 0, b = n - 1;
+      while (b - a > 1) { const c = (a + b) >> 1; if (tms[c] <= T) a = c; else b = c; }
+      return a + (T - tms[a]) / (tms[b] - tms[a]);
+    };
+    const timeOfIdx = (f) => {
+      if (f >= n - 1) return tms[n - 1] + (f - (n - 1)) * iv.ms;
+      if (f <= 0) return tms[0] + f * iv.ms;
+      const a = Math.floor(f);
+      return tms[a] + (f - a) * (tms[a + 1] - tms[a]);
+    };
+    const xT = (T) => x(idxOfTime(T) - 0.5);
 
     // Если свечи уже 3 пикселей, соседние объединяются (максимум, минимум, сумма объёма).
     const group = Math.max(1, Math.ceil(3 / ppc));
@@ -1502,6 +1571,43 @@
           }
         }
         prevKey = key;
+      }
+    }
+
+    // Карта ликвидаций: рисуется на холсте под графиком — клеток слишком много для SVG.
+    const liq = liqShown();
+    let liqCanvas = null;
+    if (liq) {
+      const dpr = window.devicePixelRatio || 1;
+      liqCanvas = h("canvas", { class: "liq", width: Math.round(W * dpr), height: Math.round(H * dpr), style: `width:${W}px;height:${H}px`, "aria-hidden": "true" });
+      const ctx = liqCanvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(m.l, m.t, iw, priceH); ctx.clip();
+      const B = liq.bins, ys = liq.edges.map(y);
+      let lastX = -Infinity;
+      for (let c = 0; c < liq.columns; c++) {
+        const x0 = xT(liq.t0 + c * liq.column_ms), x1 = xT(liq.t0 + (c + 1) * liq.column_ms);
+        if (x1 < m.l || x0 > m.l + iw) continue;
+        const left = Math.max(x0, lastX);
+        if (x1 - left < 0.9) continue;   // столбцы уже пикселя сливаются в один
+        lastX = x1;
+        const base = c * B;
+        for (let b = 0; b < B; b++) {
+          const ql = liq.L[base + b], qs = liq.S[base + b];
+          if (ql + qs < 10) continue;
+          const yTop = ys[b + 1], yBot = ys[b];
+          if (yBot < m.t || yTop > m.t + priceH) continue;
+          const v = Math.min(1, Math.sqrt(ql * ql + qs * qs) / 255);
+          ctx.fillStyle = LIQ_PALETTE[Math.min(63, Math.round(v * 63))];
+          ctx.fillRect(left, yTop, x1 - left + 0.4, Math.max(1, yBot - yTop) + 0.4);
+        }
+      }
+      ctx.restore();
+      const xe = xT(liq.archiveEnd);
+      if (xe > m.l && xe < m.l + iw) {
+        svg.append(s("line", { x1: xe, x2: xe, y1: m.t, y2: m.t + priceH, stroke: "var(--warning)", "stroke-width": 1, "stroke-dasharray": "2 4", opacity: 0.8 }));
+        if (xe - 150 > m.l) svg.append(s("text", { class: "levellabel", x: xe - 6, y: m.t + priceH - 8, "text-anchor": "end" }, "дальше — без новых позиций"));
       }
     }
 
@@ -1654,12 +1760,12 @@
     const tip = h("div", { class: "tip", role: "status" });
     const autoBtn = full.yManual ? h("button", { type: "button", class: "full-auto", title: "Вернуть автоматический масштаб цен",
       onclick: () => { full.yManual = null; drawFull(); } }, "Авто-масштаб") : null;
-    host.replaceChildren(svg, tip, ...(autoBtn ? [autoBtn] : []));
+    host.replaceChildren(...(liqCanvas ? [liqCanvas] : []), svg, tip, ...(autoBtn ? [autoBtn] : []));
 
     const fmtT = (t) => (intraday ? when(t.toISOString()) : iv.key === "1M" ? monthYear.format(t) : dayf.format(t));
     full.geo = { W, H, m, iw, priceH, volTop, volBase, timeTop, navTop, navH, ppc, x, idxAt, y, yToPrice, ty, fromT, lo, hi, logScale,
                  navX, navEnd, n, cross, crossV, crossH, yTagBox, yTagText, xTagBox, xTagText, tip, host, bars, group, smaVis, fmtT,
-                 showFc, fcC, dd, anchor, anchorTime, daysOf, timeAt };
+                 showFc, fcC, dd, anchor, anchorTime, daysOf, timeAt, timeOfIdx, liq };
     if (full.pointer && !full.drag) hoverFull(...full.pointer);
     drawFullStats(Math.max(0, Math.floor(full.start + 0.5)), Math.min(n, Math.ceil(full.end - 0.5)), pinInfo);
   }
@@ -1715,6 +1821,17 @@
         row("Закрытие", `${price(b.c)} (${signed(change, nf1)}%)`),
         row("Объём", `${nf0.format(b.v / 1e6)} млн USDT`),
         ...g.smaVis.filter((sv) => sv.vals[k] !== null).map((sv) => row(`Средняя ${sv.w} дн.`, price(sv.vals[k])))];
+      if (g.liq && inPrice) {
+        const L = g.liq, T = g.timeOfIdx(idx + 0.5), c = Math.floor((T - L.t0) / L.column_ms);
+        let bIdx = -1;
+        for (let k = 0; k < L.bins; k++) if (cursorPrice >= L.edges[k] && cursorPrice < L.edges[k + 1]) { bIdx = k; break; }
+        if (c >= 0 && c < L.columns && bIdx >= 0) {
+          const amount = (arr) => { let sum = 0; for (let k = Math.max(0, bIdx - 1); k <= Math.min(L.bins - 1, bIdx + 1); k++) sum += L.scale * (arr[c * L.bins + k] / 255) ** 2; return sum; };
+          const al = amount(L.L), as = amount(L.S);
+          if (al + as > 0) lines.push(h("div", { class: "d liq-d" }, `Ликвидации около ${price(cursorPrice)}`),
+            ...(al > 0 ? [row("Длинные (при падении)", usdM(al))] : []), ...(as > 0 ? [row("Короткие (при росте)", usdM(as))] : []));
+        }
+      }
       if (g.showFc && b.j < g.n) lines.push(h("div", { class: "r hint" }, "щелчок — прогноз из этой точки"));
     }
     g.crossV.setAttribute("x1", xx); g.crossV.setAttribute("x2", xx);
@@ -1947,6 +2064,18 @@
           h("p", { class: "verdict", style: pinInfo.color ? `--dot:${pinInfo.color}` : null }, verdict),
           h("p", { class: "sub" }, "Esc или щелчок по той же свече — убрать."));
       }
+    }
+    const liq = liqShown();
+    if (liq) {
+      const at = new Date(liq.archive_end);
+      const lvl = (c) => item(`${price(c.price)}`, usdM(c.usd), `${signed(c.pct, nf1)}% от цены`);
+      parts.push(h("h4", {}, "Ликвидации сейчас (оценка)"),
+        liq.above.length ? h("p", { class: "sub" }, "Выше цены — короткие позиции: при росте их закрытие подталкивает цену вверх.") : null,
+        ...liq.above.slice().reverse().map(lvl),
+        liq.below.length ? h("p", { class: "sub" }, "Ниже цены — длинные позиции: при падении их закрытие ускоряет падение.") : null,
+        ...liq.below.map(lvl),
+        item("Всего длинных", usdM(liq.total_long)), item("Всего коротких", usdM(liq.total_short)),
+        h("p", { class: "sub" }, `Модель, как у CoinGlass: новые позиции — по росту открытого интереса фьючерса, стороны — по покупкам и продажам по рынку, плечи ${liq.leverage.join(", ")}x. Это не фактические ордера. Архив Binance — по ${dayf.format(new Date(at.getTime() - 1))}; после него уровни только снимаются, когда цена до них доходит.`));
     }
     box.replaceChildren(...parts.filter(Boolean));
   }

@@ -11,7 +11,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 
-from .data import MarketCache, build_state, market_asset, market_candles, market_prices, market_universe
+from .data import MarketCache, build_state, market_asset, market_candles, market_liquidations, market_prices, market_universe
 
 STATIC = Path(__file__).resolve().parent / "static"
 
@@ -19,6 +19,7 @@ app = FastAPI(title="Панель робота", docs_url=None, redoc_url=None, 
 _cache = MarketCache()
 _lock = threading.Lock()
 _market_lock = threading.Lock()
+_liq_lock = threading.Lock()  # первая загрузка архива занимает до полуминуты — не держим остальные запросы
 NO_STORE = {"Cache-Control": "no-store"}
 
 
@@ -69,6 +70,19 @@ def candles(symbol: str, interval: str = "1d", count: int = 1000) -> JSONRespons
     if payload is None:
         return JSONResponse({"error": "Нет такой пары или размера свечей"}, status_code=404, headers=NO_STORE)
     return JSONResponse(payload, headers=NO_STORE)
+
+
+@app.get("/api/liquidations")
+def liquidations(symbol: str, days: int = 30) -> JSONResponse:
+    """Оценка уровней ликвидаций по открытому интересу фьючерса (как карта CoinGlass)."""
+    try:
+        with _liq_lock:
+            payload = market_liquidations(symbol, days, _cache)
+    except Exception:
+        return JSONResponse({"error": "Архив фьючерсов Binance недоступен"}, status_code=503, headers=NO_STORE)
+    if payload is None:
+        return JSONResponse({"error": "Нет такой пары или окна (7, 30 или 90 дней)"}, status_code=404, headers=NO_STORE)
+    return JSONResponse(payload, status_code=404 if "error" in payload else 200, headers=NO_STORE)
 
 
 @app.get("/api/prices")
