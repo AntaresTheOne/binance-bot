@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import requests
 
@@ -81,6 +82,7 @@ def fetch_daily(pair: str, limit: int = 1000, timeout: float = 15.0) -> pd.DataF
             "high": [float(r[2]) for r in rows],
             "low": [float(r[3]) for r in rows],
             "close": [float(r[4]) for r in rows],
+            "volume": [float(r[7]) for r in rows],
             "close_time": [datetime.fromtimestamp(r[6] / 1000, tz=timezone.utc) for r in rows],
         }
     )
@@ -102,6 +104,7 @@ def fetch_hourly(pair: str, limit: int = 1000, timeout: float = 15.0) -> pd.Data
         "high": [float(r[2]) for r in rows],
         "low": [float(r[3]) for r in rows],
         "close": [float(r[4]) for r in rows],
+        "volume": [float(r[7]) for r in rows],
     })
 
 
@@ -120,6 +123,7 @@ def fetch_monthly(pair: str, limit: int = 100, timeout: float = 15.0) -> pd.Data
         "high": [float(r[2]) for r in rows],
         "low": [float(r[3]) for r in rows],
         "close": [float(r[4]) for r in rows],
+        "volume": [float(r[7]) for r in rows],
         "close_time": pd.to_datetime([r[6] for r in rows], unit="ms", utc=True),
     })
 
@@ -134,6 +138,8 @@ def ohlc(frame: pd.DataFrame) -> pd.DataFrame:
     for column in ("open", "high", "low"):
         if column not in frame:
             frame[column] = frame["close"]
+    if "volume" not in frame:
+        frame["volume"] = 0.0
     return frame
 
 
@@ -143,7 +149,7 @@ def candle_payload(frame: pd.DataFrame, limit: int, end: pd.Timestamp, partial: 
     return {
         "t": [pd.Timestamp(ts).isoformat() for ts in tail["date"]],
         **{key: [float(v) for v in tail[column]] for key, column in
-           (("o", "open"), ("h", "high"), ("l", "low"), ("c", "close"))},
+           (("o", "open"), ("h", "high"), ("l", "low"), ("c", "close"), ("v", "volume")) if column in tail},
         "end": pd.Timestamp(end).isoformat(),
         "partial": partial,
     }
@@ -154,7 +160,7 @@ def resample_with_current(frame: pd.DataFrame, rule: str, parts: int) -> tuple[p
     он показывается незаконченной свечой, чтобы прогноз начинался от последней известной цены."""
     indexed = ohlc(frame).set_index("date")
     grouped = indexed.resample(rule, label="left", closed="left")
-    out = grouped.agg({"open": "first", "high": "max", "low": "min", "close": "last"})
+    out = grouped.agg({"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"})
     counts = grouped["close"].count()
     keep = counts == parts
     keep.iloc[-1] = counts.iloc[-1] > 0
@@ -273,6 +279,31 @@ def get_market(pairs: list[str], paths: Paths, cache: MarketCache, fetch=fetch_d
     return frames, source
 
 
+def flat_projection(close: pd.Series, flat: float, max_days: int = 365) -> dict:
+    """Что будет с сигналом, если цена с завтрашнего дня застынет на уровне `flat`.
+
+    Средние за 50, 100 и 200 дней сдвигаются к цене, поэтому в нисходящем тренде уровень
+    покупки снижается сам. Возвращает уровень через 30 и 90 дней и через сколько дней
+    сигнал сменится (None — не сменится за год).
+    """
+    if len(close) < max(WINDOWS):
+        return {"levels": {}, "days_to_flip": None}
+    values = close.to_numpy(dtype=float)
+    smas_now = sorted(values[-n:].mean() for n in WINDOWS)
+    up_now = values[-1] > smas_now[1]
+    levels, days_to_flip = {}, None
+    for k in range(1, max_days + 1):
+        future = np.concatenate([values, np.full(k, flat)])
+        middle = sorted(future[-n:].mean() for n in WINDOWS)[1]
+        if k in (30, 90):
+            levels[str(k)] = float(middle)
+        if days_to_flip is None and (flat > middle) != up_now:
+            days_to_flip = k
+        if days_to_flip is not None and k >= 90:
+            break
+    return {"levels": levels, "days_to_flip": days_to_flip}
+
+
 def pair_signal(pair: str, frame: pd.DataFrame, now: datetime) -> dict:
     """Текущее положение цены относительно средних — то же правило, что в стратегии."""
     closed = frame[frame["close_time"] <= now].reset_index(drop=True)
@@ -288,6 +319,7 @@ def pair_signal(pair: str, frame: pd.DataFrame, now: datetime) -> dict:
     # Позиция открыта, пока цена выше хотя бы двух средних из трёх, поэтому
     # уровень смены сигнала — средняя по величине из трёх скользящих средних.
     flip = known[1] if len(known) == len(WINDOWS) else None
+    flip_window = next((n for n in WINDOWS if last[n] == flip), None) if flip is not None else None
 
     tail = closed.tail(CHART_DAYS)
     idx = tail.index
@@ -308,7 +340,10 @@ def pair_signal(pair: str, frame: pd.DataFrame, now: datetime) -> dict:
         "votes": votes,
         "uptrend": votes * 2 > len(WINDOWS),
         "flip_level": flip,
+        "flip_window": flip_window,
         "distance_pct": ((flip / last_close - 1) * 100) if flip else None,
+        "distance_now_pct": ((flip / price - 1) * 100) if flip else None,
+        "flat": flat_projection(close, price) if flip else {"levels": {}, "days_to_flip": None},
         "series": series,
         "candles": daily_candles(frame, now),
     }
@@ -469,6 +504,14 @@ def fmt_price(value: float) -> str:
     return text.replace(",", " ").replace(".", ",")
 
 
+def plural_days(n: int) -> str:
+    if n % 10 == 1 and n % 100 != 11:
+        return "день"
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return "дня"
+    return "дней"
+
+
 def fmt_percent(value: float) -> str:
     return f"{value:+.1f}%".replace(".", ",").replace("-", "−")
 
@@ -501,10 +544,18 @@ def headline(pairs: list[dict], trades: dict, news: dict, bot: dict) -> dict:
             else:
                 notes.append(f"{coin}: тренд вверх, робот купит при ближайшей проверке.")
         else:
-            notes.append(
-                f"{coin}: тренд вниз; купит, когда день закроется выше ≈ {fmt_price(level)} "
-                f"(сейчас до этого {fmt_percent(pair['distance_pct'])})."
-            )
+            window = f"средней цены за {pair['flip_window']} дней" if pair.get("flip_window") else "уровня покупки"
+            note = (f"{coin}: тренд вниз, робот ждёт в деньгах. Купит, когда дневная свеча закроется выше "
+                    f"{window} — сейчас это ≈ {fmt_price(level)}, на {abs(pair['distance_now_pct']):.0f}% выше цены.")
+            flat = pair.get("flat") or {}
+            days = flat.get("days_to_flip")
+            month = (flat.get("levels") or {}).get("30")
+            if days:
+                note += (f" Уровень снижается сам: если цена останется около {fmt_price(pair['price'])}, "
+                         f"сигнал на покупку появится примерно через {days} {plural_days(days)}.")
+            elif month and month < level:
+                note += f" Уровень снижается сам: при той же цене через месяц он будет ≈ {fmt_price(month)}."
+            notes.append(note)
     return {"title": title, "notes": notes}
 
 
@@ -640,3 +691,44 @@ def market_asset(symbol: str, cache: MarketCache, paths: Paths | None = None, no
         oldest = min(cache.assets, key=lambda key: cache.assets[key][0])
         cache.assets.pop(oldest, None)
     return payload
+
+
+INTERVALS = {"1h": 5000, "4h": 3000, "1d": 4000, "1w": 1000, "1M": 200}  # сколько свечей можно запросить
+
+
+def market_candles(symbol: str, interval: str, count: int, cache: MarketCache, listing=None, history=None) -> dict | None:
+    """Свечи любой пары из списка за длинный период — для полноэкранного графика."""
+    symbol = symbol.upper()
+    if interval not in INTERVALS or not _SYMBOL_RE.match(symbol):
+        return None
+    if symbol not in {row["symbol"] for row in market_universe(cache, listing)}:
+        return None
+    count = max(10, min(int(count), INTERVALS[interval]))
+    key = ("candles", symbol, interval, count)
+    cached = cache.assets.get(key)
+    if cached and time.monotonic() - cached[0] < 60:
+        return cached[1]
+    from forecast import market
+
+    frame = (history or market.recent)(symbol, interval, count)
+    if frame.empty:
+        return None
+    now = pd.Timestamp(utcnow())
+    last_close = frame["close_time"].iloc[-1]
+    partial = bool(last_close > now)
+    payload = candle_payload(ohlc(frame), count, now if partial else last_close, partial)
+    payload.update({"symbol": symbol, "interval": interval})
+    cache.assets[key] = (time.monotonic(), payload)
+    return payload
+
+
+def market_prices(symbols: list[str], cache: MarketCache, listing=None, tickers=None) -> dict:
+    """Текущие цены и изменение за сутки — для живого обновления чисел на странице."""
+    known = {row["symbol"] for row in market_universe(cache, listing)}
+    wanted = [s.upper() for s in symbols if _SYMBOL_RE.match(s.upper()) and s.upper() in known][:12]
+    if not wanted:
+        return {}
+    from forecast import market
+
+    rows = (tickers or market.tickers)(wanted)
+    return {r["symbol"]: {"price": float(r["lastPrice"]), "change_pct": float(r["priceChangePercent"])} for r in rows}

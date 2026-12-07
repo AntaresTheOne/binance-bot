@@ -129,13 +129,13 @@
   .num { font-variant-numeric: tabular-nums; }
   svg.i { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-  .wrap { max-width: 1200px; margin: 0 auto; padding: 0 20px 56px; }
+  .wrap { max-width: 1760px; margin: 0 auto; padding: 0 clamp(14px, 2.2vw, 40px) 56px; }
 
   /* ---------- шапка ---------- */
   header.top {
     position: sticky; top: 0; z-index: 20;
     display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
-    padding: 14px 20px; margin: 0 -20px 8px;
+    padding: 14px clamp(14px, 2.2vw, 40px); margin: 0 calc(-1 * clamp(14px, 2.2vw, 40px)) 8px;
     background: linear-gradient(180deg, color-mix(in srgb, var(--page-2) 80%, transparent), transparent);
     backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   }
@@ -248,7 +248,7 @@
   .seg button:hover { color: var(--ink); }
   .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 
-  .signals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .signals { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 620px), 1fr)); gap: 16px; }
   .signal-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
   .signal-name { display: flex; align-items: center; gap: 12px; }
   .signal-name h3 { margin: 0; font-size: 17px; font-weight: 650; line-height: 1.2; }
@@ -321,7 +321,7 @@
   .badge.regime.calm { background: var(--good-soft); border-color: transparent; }
   .badge.regime.calm svg { color: var(--good-text); }
 
-  .fc-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+  .fc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 14px; }
   .fc-tile { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 11px; min-width: 0; }
   .fc-h { display: grid; gap: 1px; font-size: 13px; }
   .fc-h span { color: var(--muted); font-size: 11px; white-space: nowrap; }
@@ -337,7 +337,7 @@
   .calc label { font-size: 13px; font-weight: 600; }
   .calc-input { width: 160px; min-height: 40px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink); font: inherit; font-weight: 600; }
   .calc-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .calc-out { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .calc-out { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
   .calc-cell { display: grid; gap: 1px; padding: 7px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); font-size: 11.5px; color: var(--ink-2); }
   .calc-cell b { font-size: 13.5px; color: var(--ink); }
   .range > .sub { margin: 12px 0 0; }
@@ -348,7 +348,69 @@
   .chart-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-top: 18px; }
   .tf-tabs { flex-wrap: wrap; }
   .tf-tabs button { padding: 6px 10px; min-height: 32px; font-size: 12.5px; }
-  .chart-caption { font-size: 12.5px; color: var(--muted); }
+  .chart-caption { font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+  .card.signal { container-type: inline-size; }
+  .signal-body { display: grid; gap: 0 22px; }
+  @container (min-width: 1080px) {
+    .signal-body { grid-template-columns: minmax(0, 1.5fr) minmax(360px, 1fr); align-items: start; }
+    .col-side > .range:first-child { margin-top: 18px; }
+  }
+  .open-full { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 6px 12px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--ink); cursor: pointer; font-size: 13px; font-weight: 600; transition: border-color 0.15s, background 0.15s; }
+  .open-full:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .open-full svg { color: var(--accent); }
+  .p.tick-up { animation: tickUp 0.9s ease-out; }
+  .p.tick-down { animation: tickDown 0.9s ease-out; }
+  @keyframes tickUp { from { color: var(--good-text); } to { color: inherit; } }
+  @keyframes tickDown { from { color: var(--critical-text); } to { color: inherit; } }
+  dialog.full { width: min(97vw, 1900px); height: 94vh; max-width: none; max-height: none; padding: 0; border-radius: 18px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink); box-shadow: 0 40px 80px -30px rgba(0, 0, 0, 0.7); overflow: hidden; }
+  dialog.full[open] { display: flex; flex-direction: column; }
+  dialog.full::backdrop { background: rgba(3, 6, 12, 0.62); backdrop-filter: blur(3px); }
+  .full-head { display: flex; align-items: center; gap: 16px; padding: 16px 20px 10px; }
+  .full-head .signal-name { flex: 1 1 auto; }
+  .full-head h3 { margin: 0; font-size: 18px; }
+  .full-head p { margin: 0; color: var(--muted); font-size: 12.5px; }
+  .full-price .p { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
+  .full-tools { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; padding: 0 20px; }
+  .full-tools .tool { display: inline-flex; align-items: center; gap: 8px; }
+  .full-tools .tool > span { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .full-tools .seg button { padding: 6px 11px; min-height: 32px; font-size: 12.5px; }
+  .full-hint { margin: 8px 20px 0; font-size: 12px; color: var(--muted); }
+  .full-body { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 0; padding: 10px 12px 16px 20px; }
+  .full-chart { position: relative; min-height: 0; outline: none; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+  .full-chart svg { display: block; user-select: none; }
+  .full-chart:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 8px; }
+  .full-auto { position: absolute; top: 8px; right: 92px; padding: 4px 10px; min-height: 28px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--ink); font-size: 12px; cursor: pointer; }
+  .full-auto:hover { background: var(--surface-3); }
+  .tip .r.hint { color: var(--muted); font-size: 11.5px; margin-top: 4px; }
+  .full-stats .verdict { display: flex; align-items: center; gap: 8px; margin: 10px 0 4px; font-weight: 600; font-size: 13px; }
+  .full-stats .verdict::before { content: ""; flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%; background: var(--dot, var(--muted)); }
+  .full-stats p.sub { font-size: 12px; color: var(--muted); margin: 6px 0 0; line-height: 1.45; }
+  .full-chart text { font: 11.5px "Inter", "Segoe UI", system-ui, sans-serif; fill: var(--muted); font-variant-numeric: tabular-nums; }
+  .full-chart .endlabel { fill: var(--ink); font-weight: 650; font-size: 12px; }
+  .full-chart .levellabel { fill: var(--ink-2); }
+  .full-stats { overflow-y: auto; padding: 0 8px 0 18px; border-left: 1px solid var(--border); }
+  .full-stats h4 { margin: 6px 0 8px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .full-stats h4 + .stat { border-top: 0; }
+  .full-stats .stat { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13px; }
+  .full-stats .stat span { color: var(--ink-2); }
+  .full-stats .stat b { text-align: right; font-weight: 650; }
+  .full-stats .stat small { grid-column: 1 / -1; text-align: right; color: var(--muted); font-size: 11.5px; }
+  .full-stats h4:not(:first-child) { margin-top: 18px; }
+  @media (max-width: 900px) {
+    dialog.full { width: 100vw; height: 100dvh; border-radius: 0; overflow-y: auto; }
+    dialog.full[open] { display: block; }
+    .full-head { padding: 12px 14px 8px; gap: 10px; }
+    .full-head h3 { font-size: 16px; }
+    .full-price .p { font-size: 22px; }
+    .full-tools { padding: 0 14px; gap: 8px; }
+    .full-tools .tool { max-width: 100%; }
+    .full-tools .seg { overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+    .full-tools .seg button { white-space: nowrap; flex: 0 0 auto; }
+    .full-body { display: block; padding: 10px 8px 16px; }
+    .full-chart { height: max(380px, 62vh); }
+    .full-stats { border-left: 0; border-top: 1px solid var(--border); padding: 10px 6px 0; margin-top: 8px; overflow: visible; }
+    .full-hint { display: none; }
+  }
   .fc-tile.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
   .strategy { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
   .strategy-title { font-size: 13px; font-weight: 650; color: var(--ink-2); }
@@ -521,6 +583,8 @@
     flask: '<path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/>',
     chevron: '<path d="m6 9 6 6 6-6"/>',
     search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    maximize: '<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/>',
+    close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
   };
 
@@ -608,7 +672,7 @@
       ...def, values: c.t.map((t) => { const i = smaIndex.get(t.slice(0, 10)); return i === undefined ? null : pair.series[def.key][i]; }),
     }));
 
-    const W = Math.max(300, host.clientWidth), H = 300;
+    const W = Math.max(300, host.clientWidth), H = Math.round(Math.min(520, Math.max(280, W * 0.46)));
     const m = { t: 16, r: 66, b: 28, l: 56 };
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
 
@@ -875,10 +939,18 @@
         h("div", { class: "s" }, pair.smas[win] === null ? "мало истории" : above ? "цена выше" : "цена ниже"));
     }));
 
+    const flat = pair.flat || {};
+    const levelName = pair.flip_window ? `средней цены за ${pair.flip_window} дней` : "уровня";
+    const away = pair.distance_now_pct === null || pair.distance_now_pct === undefined ? "" : ` (на ${nf0.format(Math.abs(pair.distance_now_pct))}% ${pair.distance_now_pct > 0 ? "выше" : "ниже"} текущей цены)`;
+    const drift = flat.days_to_flip
+      ? ` Средние сдвигаются к цене, поэтому уровень меняется сам: если цена останется на месте, сигнал ${pair.uptrend ? "на выход" : "на покупку"} появится примерно через ${flat.days_to_flip} дн.`
+      : flat.levels && flat.levels["30"]
+        ? ` Уровень меняется сам: при той же цене через месяц ≈ ${price(flat.levels["30"])}, через 3 месяца ≈ ${price(flat.levels["90"])}.`
+        : "";
     const explain = pair.flip_level === null ? h("p", { class: "explain" }, "Для правила нужно 200 дней истории — у этой пары её пока меньше.")
       : h("p", { class: "explain" }, pair.uptrend
-        ? ["Сигнал пропадёт, если день закроется ниже ≈ ", h("b", {}, price(pair.flip_level)), ` (${signed(pair.distance_pct, nf1)}% от последнего закрытия).`]
-        : ["Для покупки нужно минимум 2 из 3. Это случится, если день закроется выше ≈ ", h("b", {}, price(pair.flip_level)), ` (${signed(pair.distance_pct, nf1)}% от последнего закрытия).`]);
+        ? [`Позиция держится, пока цена выше 2 из 3 средних. Выход — если дневная свеча закроется ниже ${levelName}: сейчас ≈ `, h("b", {}, price(pair.flip_level)), `${away}.${drift}`]
+        : [`Покупка — когда дневная свеча закроется выше 2 из 3 средних, то есть выше ${levelName}: сейчас ≈ `, h("b", {}, price(pair.flip_level)), `${away}.${drift}`]);
 
     return h("section", { class: "card signal" },
       h("div", { class: "signal-head" },
@@ -887,11 +959,17 @@
           h("p", {}, `${pair.kind === "stock" ? "токен акции или фонда · " : ""}${code} / ${quote}`))),
         badge),
       h("div", { class: "price-row" },
-        h("span", { class: "p" }, price(pair.price)),
-        h("span", { class: `delta ${dayCls}` }, dayCls ? icon(day > 0 ? "arrowUp" : "arrowDown") : null, `${signed(day, nf1)}% за сегодня`),
+        h("span", { class: "p", "data-live": symbolOf(pair), "data-value": pair.price, "data-last-close": pair.last_close }, price(pair.price)),
+        h("span", { class: `delta ${dayCls}`, "data-live-delta": "1" }, dayCls ? icon(day > 0 ? "arrowUp" : "arrowDown") : null, `${signed(day, nf1)}% за сегодня`),
         h("span", { class: "sub" }, `Последнее закрытие дня, ${dayShort.format(utcDay(pair.last_close_date))}: ${price(pair.last_close)}`)),
-      h("div", { class: "chart-head" }, tfTabs(), h("span", { class: "chart-caption" }, `${tf.caption} · прогноз на ${tf.horizon}`)),
-      h("div", { class: "chart", "data-pair": pair.pair, "data-robot": robot ? "1" : "0" }),
+      h("div", { class: "signal-body" },
+        h("div", { class: "col-main" },
+          h("div", { class: "chart-head" }, tfTabs(),
+            h("button", { type: "button", class: "open-full", onclick: () => openFullChart(pair), title: "Свечи за любой период, объёмы, средние, прогноз и статистика" },
+              icon("maximize"), "Полный график")),
+          h("div", { class: "chart-caption" }, `${tf.caption} · прогноз на ${tf.horizon}`),
+          h("div", { class: "chart", "data-pair": pair.pair, "data-robot": robot ? "1" : "0" })),
+        h("div", { class: "col-side" },
       forecastBlock(pair),
       h("div", { class: "strategy" },
         h("div", { class: "strategy-title" }, robot ? "Стратегия VoteTrend" : "Правило VoteTrend — для сравнения, робот этой парой не торгует"),
@@ -899,7 +977,7 @@
         h("div", { class: "meter" },
           h("div", { class: "track", role: "img", "aria-label": `Цена выше ${pair.votes} из 3 средних` }, [0, 1, 2].map((i) => h("span", { class: i < pair.votes ? "on" : "" }))),
           h("span", { class: "cap" }, `Выше ${pair.votes} из 3 средних`)),
-        explain),
+        explain))),
       tableView(pair));
   }
 
@@ -1025,6 +1103,852 @@
           ? `Модель обучена на BTC и ETH; для этой пары диапазоны расширены на ${nf0.format((f.width_scale - 1) * 100)}% по проверке на популярных ${pair.kind === "stock" ? "токенах акций" : "монетах"}. `
           : "",
         "Это оценка, а не гарантия."));
+  }
+
+  // ================= Живые цены =================
+  // Каждые 5 секунд обновляются цены на странице и в полном графике, без перерисовки всего остального.
+  const symbolOf = (pair) => pair.symbol || pair.pair.replace("/", "");
+
+  async function tickPrices() {
+    if (document.hidden) return;
+    const nodes = [...document.querySelectorAll("[data-live]")];
+    const symbols = [...new Set(nodes.map((n) => n.dataset.live))].slice(0, 12);
+    if (!symbols.length) return;
+    try {
+      const response = await fetch(`/api/prices?symbols=${symbols.join(",")}`, { cache: "no-store" });
+      if (!response.ok) return;
+      const quotes = await response.json();
+      for (const node of nodes) {
+        const q = quotes[node.dataset.live];
+        if (!q) continue;
+        const old = Number(node.dataset.value || 0);
+        node.dataset.value = q.price;
+        node.textContent = price(q.price);
+        if (old && q.price !== old) {
+          node.classList.remove("tick-up", "tick-down");
+          void node.offsetWidth;
+          node.classList.add(q.price > old ? "tick-up" : "tick-down");
+        }
+        const lastClose = Number(node.dataset.lastClose);
+        const delta = node.parentElement && node.parentElement.querySelector("[data-live-delta]");
+        if (delta && lastClose) {
+          const day = (q.price / lastClose - 1) * 100;
+          const cls = day > 0.005 ? "up" : day < -0.005 ? "down" : "";
+          delta.className = `delta ${cls}`;
+          delta.replaceChildren(...(cls ? [icon(day > 0 ? "arrowUp" : "arrowDown")] : []), `${signed(day, nf1)}% за сегодня`);
+        }
+      }
+    } catch (error) { /* следующая попытка через 5 секунд */ }
+  }
+
+  // ---------- полноэкранный график ----------
+  const DAY = 86400e3;
+  const FULL_INTERVALS = [
+    { key: "1h", label: "1 час", ms: 3600e3, count: 5000, horizon: 1, window: 24 * 14 },
+    { key: "4h", label: "4 часа", ms: 4 * 3600e3, count: 3000, horizon: 7, window: 6 * 90 },
+    { key: "1d", label: "1 день", ms: DAY, count: 4000, horizon: 28, window: 365 },
+    { key: "1w", label: "1 неделя", ms: 7 * DAY, count: 1000, horizon: 91, window: 156 },
+    { key: "1M", label: "1 месяц", ms: 30.44 * DAY, count: 200, horizon: 365, window: 200 },
+  ];
+  const FULL_HORIZONS = [[0, "нет"], [1, "24 часа"], [3, "3 дня"], [7, "7 дней"], [28, "4 недели"], [91, "3 месяца"], [182, "6 месяцев"], [365, "1 год"]];
+  const TF_TO_INTERVAL = { "1h": "1h", "4h": "4h", "1d": "1d", "1w": "1w", "1mo": "1d", "3mo": "1w", "6mo": "1w", "1y": "1M" };
+  const full = { pair: null, symbol: "", iv: "1d", horizon: 7, data: null, loading: false, error: "", start: 0, end: 0,
+                 yManual: null, pin: null, heat: true, cache: {}, geo: null, pointer: null, drag: null, touches: new Map(), raf: 0, bt: null };
+  let fullDialog = null;
+  const fullIv = () => FULL_INTERVALS.find((x) => x.key === full.iv);
+  // Сколько свечей выбранного интервала занимает срок прогноза.
+  const fcCandlesOf = (days, iv) => (days * DAY) / iv.ms;
+  // Прогноз показывается, только если он занимает от 2 до 400 свечей — иначе конус не виден или заслоняет историю.
+  const hzFits = (days, iv) => days === 0 || (fcCandlesOf(days, iv) >= 2 && fcCandlesOf(days, iv) <= 400);
+  const fcAvail = (pair, days) => days === 0 || Boolean(pair && pair.forecast && pair.forecast.dist && pair.forecast.horizons && pair.forecast.horizons[String(days)]);
+  const fcShown = () => full.horizon > 0 && fcAvail(full.pair, full.horizon) && hzFits(full.horizon, fullIv());
+
+  // Распределение |z| ближайшего откалиброванного срока и обратная к нему функция:
+  // по ним считаются границы любой вероятности на любой момент внутри срока.
+  function distFor(fc, days) {
+    const keys = Object.keys(fc.dist || {}).map(Number);
+    if (!keys.length) return null;
+    const t = Math.max(days, 1 / 24);
+    const best = keys.reduce((b, v) => (Math.abs(Math.log(v / t)) < Math.abs(Math.log(b / t)) ? v : b), keys[0]);
+    return fc.dist[String(best)];
+  }
+  function insideAt(dd, t) {
+    if (t <= dd.z[0]) return (dd.q[0] * t) / dd.z[0];
+    if (t >= dd.z[dd.z.length - 1]) return dd.q[dd.q.length - 1];
+    let j = 0;
+    while (dd.z[j + 1] < t) j++;
+    return dd.q[j] + ((dd.q[j + 1] - dd.q[j]) * (t - dd.z[j])) / (dd.z[j + 1] - dd.z[j]);
+  }
+  function zFor(dd, inside) {
+    if (inside <= dd.q[0]) return (dd.z[0] * inside) / dd.q[0];
+    const last = dd.q.length - 1;
+    if (inside >= dd.q[last]) return dd.z[last];
+    let j = 0;
+    while (dd.q[j + 1] < inside) j++;
+    return dd.z[j] + ((dd.z[j + 1] - dd.z[j]) * (inside - dd.q[j])) / (dd.q[j + 1] - dd.q[j]);
+  }
+  // Цены, внутри которых окажется доля `central` исходов через `days` дней (0,5 → от 25% до 75%).
+  function bandAt(vol, dd, p0, days, central) {
+    if (days <= 0) return [p0, p0];
+    const w = zFor(dd, central) * effSigma(vol, days);
+    return [p0 * Math.exp(-w), p0 * Math.exp(w)];
+  }
+  function chanceAbove(vol, dd, p0, days, level) {
+    if (!(level > 0) || days <= 0) return null;
+    const r = Math.log(level / p0);
+    const tail = (1 - insideAt(dd, Math.abs(r) / effSigma(vol, days))) / 2;
+    return r >= 0 ? tail : 1 - tail;
+  }
+
+  // Упрощённая версия модели для любой прошлой точки: волатильность за 30 дней до неё (и за год — для дальних сроков).
+  function pastVol(i) {
+    const d = full.data, iv = fullIv();
+    const ann = Math.sqrt((365 * DAY) / iv.ms);
+    const sd = (from, to) => {
+      let s = 0, s2 = 0, k = 0;
+      for (let j = Math.max(1, from); j <= to; j++) { const r = Math.log(d.c[j] / d.c[j - 1]); s += r; s2 += r * r; k++; }
+      return k > 2 ? Math.sqrt(Math.max(0, (s2 - (s * s) / k) / (k - 1))) * ann : null;
+    };
+    const short = Math.max(20, Math.round((30 * DAY) / iv.ms));
+    const long = Math.max(short, Math.round((365 * DAY) / iv.ms));
+    const now = sd(i - short + 1, i);
+    if (!now) return null;
+    return { vol_year: now, vol_long: sd(i - long + 1, i) || now };
+  }
+
+  // Как часто упрощённая модель попадала на всей истории пары: доля случаев, когда цена через срок была внутри 68% и 90%.
+  function backtestFull() {
+    const d = full.data, iv = fullIv(), hz = full.horizon, fc = full.pair.forecast;
+    const key = `${full.symbol}|${iv.key}|${hz}|${d.t.length}|${d.c[d.c.length - 1]}`;
+    if (full.bt && full.bt.key === key) return full.bt;
+    const n = d.t.length, steps = Math.round(fcCandlesOf(hz, iv));
+    const dd = distFor(fc, hz), ann = Math.sqrt((365 * DAY) / iv.ms);
+    const short = Math.max(20, Math.round((30 * DAY) / iv.ms)), long = Math.max(short, Math.round((365 * DAY) / iv.ms));
+    const s1 = [0], s2 = [0];
+    for (let j = 1; j < n; j++) { const r = Math.log(d.c[j] / d.c[j - 1]); s1.push(s1[j - 1] + r); s2.push(s2[j - 1] + r * r); }
+    const sd = (from, to) => { from = Math.max(1, from); const k = to - from + 1; if (k < 3) return null;
+      const a = s1[to] - s1[from - 1], b = s2[to] - s2[from - 1]; return Math.sqrt(Math.max(0, (b - (a * a) / k) / (k - 1))) * ann; };
+    const z68 = zFor(dd, 0.68), z90 = zFor(dd, 0.9), lastClosed = d.partial ? n - 2 : n - 1;
+    let in68 = 0, in90 = 0, total = 0;
+    for (let i = short; i + steps <= lastClosed; i++) {
+      const now = sd(i - short + 1, i);
+      if (!now) continue;
+      const sigma = effSigma({ vol_year: now, vol_long: sd(i - long + 1, i) || now }, hz);
+      const z = Math.abs(Math.log(d.c[i + steps] / d.c[i])) / sigma;
+      total++; if (z <= z68) in68++; if (z <= z90) in90++;
+    }
+    full.bt = { key, total, in68: total ? in68 / total : null, in90: total ? in90 / total : null };
+    return full.bt;
+  }
+
+  function openFullChart(pair) {
+    full.pair = pair;
+    full.symbol = symbolOf(pair);
+    const tf = currentTf();
+    full.iv = TF_TO_INTERVAL[tf.key] || "1d";
+    full.horizon = hzFits(tf.days, fullIv()) && fcAvail(pair, tf.days) ? tf.days : fcAvail(pair, fullIv().horizon) ? fullIv().horizon : 0;
+    full.pin = null;
+    full.yManual = null;
+    if (!fullDialog) {
+      fullDialog = h("dialog", { class: "full", "aria-label": "Полный график" });
+      fullDialog.addEventListener("close", () => { full.pair = null; });
+      // Esc сначала снимает выбранную точку прогноза из прошлого, потом закрывает окно.
+      fullDialog.addEventListener("cancel", (evt) => { if (full.pin !== null) { evt.preventDefault(); full.pin = null; drawFull(); } });
+      document.body.append(fullDialog);
+    }
+    fullDialog.showModal();
+    loadFull();
+  }
+
+  async function loadFull() {
+    const iv = fullIv();
+    const key = `${full.symbol}|${iv.key}`;
+    const cached = full.cache[key];
+    if (cached && Date.now() - cached.at < 60e3) { setFullData(cached.data, iv); renderFull(); return; }
+    full.loading = true;
+    full.error = "";
+    renderFull();
+    try {
+      const response = await fetch(`/api/candles?symbol=${encodeURIComponent(full.symbol)}&interval=${iv.key}&count=${iv.count}`, { cache: "no-store" });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+      full.cache[key] = { at: Date.now(), data: body };
+      setFullData(body, iv);
+    } catch (error) {
+      full.error = String(error.message || error);
+      full.data = null;
+    } finally {
+      full.loading = false;
+      renderFull();
+    }
+  }
+
+  function setFullData(body, iv) {
+    const n = body.t.length;
+    const sma = (win) => {
+      const out = new Array(n).fill(null);
+      let sum = 0;
+      for (let i = 0; i < n; i++) {
+        sum += body.c[i];
+        if (i >= win) sum -= body.c[i - win];
+        if (i >= win - 1) out[i] = sum / win;
+      }
+      return out;
+    };
+    full.data = { ...body, times: body.t.map((t) => new Date(t)), sma: iv.key === "1d" ? { 50: sma(50), 100: sma(100), 200: sma(200) } : null };
+    full.pin = null;
+    full.bt = null;
+    resetView();
+  }
+
+  // Ширина области графика в пикселях — нужна, чтобы справа от конуса осталось место для подписей.
+  const plotWidth = () => { const host = document.getElementById("full-chart"); return Math.max(240, (host ? host.clientWidth : 900) - 90); };
+
+  // Вид по умолчанию: недавняя история и весь конус прогноза справа.
+  function resetView() {
+    const d = full.data;
+    if (!d) return;
+    const iv = fullIv(), n = d.t.length;
+    const fcC = fcShown() ? fcCandlesOf(full.horizon, iv) : 0;
+    // Прогноз должен занимать заметную часть ширины: истории — не больше чем вчетверо дольше срока (но не меньше 60 свечей).
+    const hist = Math.min(n, fcC ? Math.min(iv.window, Math.max(60, fcC * 4)) : iv.window);
+    const room = Math.min(0.3, 72 / plotWidth());
+    full.start = n - hist;
+    full.end = full.start + (hist + fcC) / (1 - room);
+    full.yManual = null;
+    clampView(full.start, full.end);
+  }
+  function showAll() {
+    const n = full.data.t.length, fcC = fcShown() ? fcCandlesOf(full.horizon, fullIv()) : 0;
+    full.yManual = null;
+    clampView(0, (n + fcC) / (1 - Math.min(0.3, 72 / plotWidth())));
+  }
+  function clampView(start, end) {
+    const n = full.data.t.length;
+    const fcC = fcShown() ? fcCandlesOf(full.horizon, fullIv()) : 0;
+    const maxEnd = n + fcC + Math.max(6, (end - start) * 0.35);
+    const minStart = -Math.max(2, (end - start) * 0.1);
+    let span = Math.max(12, Math.min(end - start, maxEnd - minStart));
+    let st = Math.max(minStart, start);
+    if (st + span > maxEnd) st = maxEnd - span;
+    full.start = st;
+    full.end = st + span;
+  }
+  function scheduleDraw() { if (!full.raf) full.raf = requestAnimationFrame(() => { full.raf = 0; drawFull(); }); }
+  function zoomFull(factor, pivot) {
+    const span = full.end - full.start;
+    const at = pivot ?? full.start + span / 2;
+    const frac = (at - full.start) / span;
+    const next = span * factor;
+    clampView(at - frac * next, at - frac * next + next);
+    scheduleDraw();
+  }
+  function panFull(candles) { clampView(full.start + candles, full.end + candles); scheduleDraw(); }
+
+  function renderFull() {
+    if (!fullDialog || !full.pair) return;
+    const pair = full.pair;
+    const [code] = pair.pair.split("/");
+    const name = (COINS[code] || {}).name || pair.name || code;
+    const iv = fullIv();
+    const seg = (label, items) => h("div", { class: "tool" }, h("span", {}, label), h("div", { class: "seg", role: "group", "aria-label": label }, items));
+    const pick = (x) => {
+      full.iv = x.key;
+      if (!(hzFits(full.horizon, x) && fcAvail(pair, full.horizon))) full.horizon = fcAvail(pair, x.horizon) ? x.horizon : 0;
+      loadFull();
+    };
+    const host = h("div", { class: "full-chart", id: "full-chart", tabindex: "0" },
+      full.loading ? h("p", { class: "sub" }, "Загружаю свечи…") : full.error ? h("p", { class: "sub" }, `Не удалось загрузить: ${full.error}`) : null);
+    fullDialog.replaceChildren(
+      h("div", { class: "full-head" },
+        h("div", { class: "signal-name" }, coinBadge(pair.pair, true), h("div", {},
+          h("h3", {}, `${name} — полный график`),
+          h("p", {}, `${code} / USDT${pair.kind === "stock" ? " · токен акции или фонда" : ""}`))),
+        h("span", { class: "full-price" },
+          h("span", { class: "p num", "data-live": full.symbol, "data-value": pair.price, "data-last-close": pair.last_close }, price(pair.price))),
+        h("button", { class: "icon-btn", type: "button", "aria-label": "Закрыть полный график", title: "Закрыть (Esc)", onclick: () => fullDialog.close() }, icon("close"))),
+      h("div", { class: "full-tools" },
+        seg("Свечи", FULL_INTERVALS.map((x) => h("button", { type: "button", "aria-pressed": String(x.key === full.iv), onclick: () => pick(x) }, x.label))),
+        seg("Прогноз", FULL_HORIZONS.filter(([d]) => fcAvail(pair, d) && hzFits(d, iv)).map(([d, label]) => h("button", {
+          type: "button", "aria-pressed": String(d === full.horizon),
+          onclick: () => { full.horizon = d; full.pin = null; full.bt = null; if (full.data) resetView(); renderFull(); } }, label))),
+        full.data ? seg("Вид", [
+          h("button", { type: "button", title: "Показать больше свечей (−)", "aria-label": "Отдалить", onclick: () => zoomFull(1.5) }, "−"),
+          h("button", { type: "button", title: "Показать меньше свечей (+)", "aria-label": "Приблизить", onclick: () => zoomFull(1 / 1.5) }, "+"),
+          h("button", { type: "button", title: "Недавние свечи и весь прогноз (Home или двойной щелчок)", onclick: () => { resetView(); drawFull(); } }, "Недавнее"),
+          h("button", { type: "button", onclick: () => { showAll(); drawFull(); } }, "Вся история"),
+          fcShown() ? h("button", { type: "button", "aria-pressed": String(full.heat), title: "Заливка: чем ярче, тем вероятнее цена в этом месте",
+            onclick: () => { full.heat = !full.heat; renderFull(); } }, "Карта вероятностей") : null,
+        ]) : null),
+      h("p", { class: "full-hint" }, fcShown()
+        ? "Тяните график мышью, колесо — масштаб, тяните шкалу цен справа — растянуть по высоте, шкалу времени внизу — по ширине, полосу внизу — быстрый переход. Щелчок по свече в прошлом — каким был бы прогноз оттуда и что случилось на самом деле."
+        : "Тяните график мышью, колесо — масштаб, тяните шкалу цен справа — растянуть по высоте, шкалу времени внизу — по ширине, полосу внизу — быстрый переход. Двойной щелчок — вернуть вид."),
+      h("div", { class: "full-body" }, host, h("aside", { class: "full-stats", id: "full-stats", "aria-live": "polite" })));
+    attachFullEvents(host);
+    if (full.data && !full.loading) requestAnimationFrame(() => { if (full.data) { clampView(full.start, full.end); drawFull(); } });
+  }
+
+  function logTicks(lo, hi) {
+    const out = [];
+    for (let p = Math.floor(Math.log10(lo)); p <= Math.ceil(Math.log10(hi)); p++) {
+      for (const k of [1, 2, 5]) { const v = k * 10 ** p; if (v >= lo && v <= hi) out.push(v); }
+    }
+    return out.length >= 3 ? out : niceTicks(lo, hi, 5);
+  }
+
+  function drawFull() {
+    const host = document.getElementById("full-chart");
+    const d = full.data;
+    if (!host || !d || !full.pair) return;
+    const pair = full.pair, iv = fullIv(), n = d.t.length, fc = pair.forecast, hz = full.horizon;
+    const intraday = iv.key === "1h" || iv.key === "4h";
+    const W = Math.max(300, host.clientWidth), H = Math.max(380, host.clientHeight);
+    const narrow = W < 560;
+    const m = { t: 10, r: narrow ? 64 : 80, l: narrow ? 4 : 10 };
+    const navH = narrow ? 34 : 42, timeH = 22, gap = 8;
+    const iw = W - m.l - m.r;
+    const body = H - m.t - timeH - navH - 8 - gap;
+    const volH = Math.round(body * 0.16), priceH = body - volH;
+    const volTop = m.t + priceH + gap, volBase = volTop + volH, timeTop = volBase, navTop = volBase + timeH;
+    const span = full.end - full.start, ppc = iw / span;
+    const x = (idx) => m.l + (idx - full.start + 0.5) * ppc;
+    const idxAt = (px) => (px - m.l) / ppc + full.start - 0.5;
+    const showFc = fcShown();
+    const fcC = showFc ? fcCandlesOf(hz, iv) : 0;
+    const dd = showFc ? distFor(fc, hz) : null;
+    const anchor = d.c[n - 1], anchorTime = new Date(d.end);
+    const daysOf = (f) => (f * iv.ms) / DAY;
+    const timeAt = (idx) => (idx <= n - 1 ? d.times[Math.max(0, Math.round(idx))] : new Date(d.times[n - 1].getTime() + (idx - (n - 1)) * iv.ms));
+
+    // Если свечи уже 3 пикселей, соседние объединяются (максимум, минимум, сумма объёма).
+    const group = Math.max(1, Math.ceil(3 / ppc));
+    const i0 = Math.max(0, Math.floor(Math.max(0, Math.floor(full.start)) / group) * group);
+    const i1 = Math.min(n, Math.ceil(full.end) + 1);
+    const bars = [];
+    for (let i = i0; i < i1; i += group) {
+      const j = Math.min(n, i + group);
+      let hi = -Infinity, lo = Infinity, vol = 0;
+      for (let k = i; k < j; k++) { hi = Math.max(hi, d.h[k]); lo = Math.min(lo, d.l[k]); vol += d.v ? d.v[k] : 0; }
+      bars.push({ i, j, mid: (i + j - 1) / 2, o: d.o[i], c: d.c[j - 1], h: hi, l: lo, v: vol, t: d.times[i] });
+    }
+    const visible = bars.filter((b) => b.mid >= full.start - 0.5 && b.mid <= full.end + 0.5);
+    const smaVis = d.sma ? [[50, "var(--series-1)"], [100, "var(--series-2)"], [200, "var(--series-3)"]]
+      .map(([w, color]) => ({ w, color, vals: bars.map((b) => d.sma[w][b.j - 1]) })) : [];
+
+    // Прогноз из выбранной прошлой точки.
+    const pin = full.pin !== null && showFc && full.pin < n - 1 ? full.pin : null;
+    const pinVol = pin !== null ? pastVol(pin) : null;
+
+    // Вертикальный масштаб: сам подстраивается под видимое, пока его не растянули вручную.
+    let lo = Infinity, hi = -Infinity;
+    const take = (v) => { if (v > 0) { lo = Math.min(lo, v); hi = Math.max(hi, v); } };
+    visible.forEach((b) => { take(b.l); take(b.h); });
+    smaVis.forEach((sv) => sv.vals.forEach((v, k) => { if (v !== null && bars[k].mid >= full.start && bars[k].mid <= full.end) take(v); }));
+    const fcVisEnd = Math.min(fcC, full.end - (n - 1));
+    if (showFc && fcVisEnd > 0) { bandAt(fc, dd, anchor, daysOf(fcVisEnd), 0.9).forEach(take); take(anchor); }
+    if (pinVol) { const f = Math.min(fcC, full.end - pin); if (f > 0) bandAt(pinVol, dd, d.c[pin], daysOf(f), 0.9).forEach(take); }
+    if (!(hi > lo)) { lo = anchor * 0.9; hi = anchor * 1.1; }
+    let logScale = hi / lo > 3;
+    if (logScale) { lo /= 1.04; hi *= 1.04; } else { const pad = (hi - lo) * 0.06 || hi * 0.02; lo -= pad; hi += pad; }
+    if (full.yManual) ({ lo, hi, log: logScale } = full.yManual);
+    lo = Math.max(lo, 1e-12);
+    const ty = (v) => (logScale ? Math.log(v) : v);
+    const fromT = (t) => (logScale ? Math.exp(t) : t);
+    const y = (v) => m.t + (1 - (ty(v) - ty(lo)) / (ty(hi) - ty(lo))) * priceH;
+    const yToPrice = (py) => fromT(ty(lo) + (1 - (py - m.t) / priceH) * (ty(hi) - ty(lo)));
+    const vMax = Math.max(1, ...visible.map((b) => b.v));
+
+    const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img",
+      "aria-label": `${pair.pair}: свечи «${iv.label}»${showFc ? `, прогноз на ${hz} дн.` : ""}. Подробности — справа.` });
+    const uid = `fc${Date.now() % 1e6}`;
+    const defs = s("defs", {},
+      s("clipPath", { id: `${uid}p` }, s("rect", { x: m.l, y: m.t, width: iw, height: priceH })),
+      s("clipPath", { id: `${uid}v` }, s("rect", { x: m.l, y: volTop, width: iw, height: volH })));
+    svg.append(defs);
+    const gPrice = s("g", { "clip-path": `url(#${uid}p)` }), gVol = s("g", { "clip-path": `url(#${uid}v)` });
+
+    // Сетка, шкала цен справа.
+    for (const tv of logScale ? logTicks(lo, hi) : niceTicks(lo, hi, narrow ? 5 : 7)) {
+      if (y(tv) < m.t + 6 || y(tv) > m.t + priceH - 4) continue;
+      svg.append(s("line", { x1: m.l, x2: m.l + iw, y1: y(tv), y2: y(tv), stroke: "var(--grid)", "stroke-width": 1 }));
+      svg.append(s("text", { x: m.l + iw + 8, y: y(tv) + 4 }, axisLabel(tv, hi)));
+    }
+    svg.append(s("line", { x1: m.l + iw, x2: m.l + iw, y1: m.t, y2: volBase, stroke: "var(--axis)", "stroke-width": 1 }));
+    svg.append(s("line", { x1: m.l, x2: m.l + iw, y1: m.t + priceH, y2: m.t + priceH, stroke: "var(--axis)", "stroke-width": 1 }));
+    svg.append(s("line", { x1: m.l, x2: m.l + iw, y1: volBase, y2: volBase, stroke: "var(--axis)", "stroke-width": 1 }));
+    svg.append(s("text", { x: m.l + iw + 8, y: volTop + 12 }, "объём"));
+
+    // Подписи времени — и над историей, и над будущим.
+    const spanMs = Math.abs(timeAt(full.end) - timeAt(full.start));
+    const keyOf = spanMs <= 4 * DAY ? (t) => `${t.toDateString()}-${Math.floor(t.getHours() / 6)}`
+      : spanMs <= 150 * DAY ? (t) => t.toDateString()
+      : spanMs <= 4 * 365 * DAY ? (t) => `${t.getFullYear()}-${t.getMonth()}`
+      : (t) => String(t.getFullYear());
+    const labelOf = spanMs <= 4 * DAY ? (t) => (t.getHours() < 6 ? dayLocal.format(t).replace(".", "") : `${String(t.getHours()).padStart(2, "0")}:00`)
+      : spanMs <= 150 * DAY ? (t) => dayLocal.format(t).replace(".", "")
+      : spanMs <= 4 * 365 * DAY ? (t) => (t.getMonth() === 0 ? String(t.getFullYear()) : monthf.format(t).replace(".", ""))
+      : (t) => String(t.getFullYear());
+    {
+      let lastX = -Infinity, prevKey = null;
+      const stepIdx = Math.max(1, group);
+      for (let idx = Math.ceil(full.start / stepIdx) * stepIdx; idx <= full.end; idx += stepIdx) {
+        const t = timeAt(idx), key = keyOf(t);
+        if (prevKey !== null && key !== prevKey) {
+          const xx = x(idx) - ppc / 2;
+          if (xx - lastX >= (narrow ? 56 : 74) && xx > m.l + 16 && xx < m.l + iw - 20) {
+            svg.append(s("line", { x1: xx, x2: xx, y1: m.t, y2: volBase, stroke: "var(--grid)", "stroke-width": 1, opacity: 0.6 }));
+            svg.append(s("text", { x: xx, y: timeTop + 15, "text-anchor": "middle" }, labelOf(t)));
+            lastX = xx;
+          }
+        }
+        prevKey = key;
+      }
+    }
+
+    // Прогноз: зона будущего, карта вероятностей, линии 5–25–50–75–95% и подписи.
+    const xa = x(n - 1);
+    if (showFc && xa < m.l + iw) {
+      const xEnd = x(n - 1 + fcC);
+      gPrice.append(s("rect", { x: xa, y: m.t, width: Math.max(0, m.l + iw - xa), height: priceH, fill: "var(--surface-2)", opacity: 0.55 }));
+      svg.append(s("line", { x1: xa, x2: xa, y1: m.t, y2: volBase, stroke: "var(--axis)", "stroke-width": 1, "stroke-dasharray": "3 3" }));
+      if (full.heat) {
+        // Каждая колонка — вертикальный градиент: яркость = шанс, что цена уйдёт хотя бы так далеко.
+        const cols = Math.max(8, Math.min(90, Math.round((Math.min(xEnd, m.l + iw) - xa) / 7)));
+        const fEnd = Math.min(fcC, full.end + 1 - (n - 1));
+        const zs = [0, 0.3, 0.6, 0.9, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3];
+        for (let c = 0; c < cols; c++) {
+          const f0 = (fEnd * c) / cols, f1 = (fEnd * (c + 1)) / cols, days = daysOf((f0 + f1) / 2);
+          if (days <= 0) continue;
+          const sig = effSigma(fc, days);
+          const top = anchor * Math.exp(zs[zs.length - 1] * sig), bottom = anchor / Math.exp(zs[zs.length - 1] * sig);
+          const yT = y(top), yB = y(bottom);
+          if (!(yB - yT > 1)) continue;
+          const grad = s("linearGradient", { id: `${uid}g${c}`, gradientUnits: "userSpaceOnUse", x1: 0, x2: 0, y1: yT, y2: yB });
+          const stops = [...zs.slice(1).reverse().map((z) => [anchor * Math.exp(z * sig), z]), ...zs.map((z) => [anchor / Math.exp(z * sig), z])];
+          for (const [p, z] of stops) {
+            const tail = 1 - insideAt(dd, z);
+            grad.append(s("stop", { offset: Math.max(0, Math.min(1, (y(p) - yT) / (yB - yT))).toFixed(4), "stop-color": "var(--series-1)", "stop-opacity": (0.8 * Math.pow(tail, 0.6)).toFixed(3) }));
+          }
+          defs.append(grad);
+          const cx0 = Math.round(x(n - 1 + f0)), cx1 = Math.round(x(n - 1 + f1));
+          if (cx1 > cx0) gPrice.append(s("rect", { x: cx0, y: yT, width: cx1 - cx0, height: yB - yT, fill: `url(#${uid}g${c})`, "shape-rendering": "crispEdges" }));
+        }
+      }
+      const samples = Math.max(12, Math.min(120, Math.round((xEnd - xa) / 6)));
+      const linePath = (central, side) => {
+        let path = "";
+        for (let k = 0; k <= samples; k++) {
+          const f = (fcC * k) / samples, v = k === 0 ? anchor : bandAt(fc, dd, anchor, daysOf(f), central)[side];
+          path += `${k ? "L" : "M"}${x(n - 1 + f).toFixed(1)},${y(v).toFixed(1)}`;
+        }
+        return path;
+      };
+      for (const [central, width, dash, op] of [[0.9, 1.2, "5 4", 0.85], [0.5, 1.4, null, 0.95]]) {
+        for (const side of [0, 1]) gPrice.append(s("path", { d: linePath(central, side), fill: "none", stroke: "var(--series-1)", "stroke-width": width, "stroke-dasharray": dash, opacity: op }));
+      }
+      gPrice.append(s("line", { x1: xa, x2: xEnd, y1: y(anchor), y2: y(anchor), stroke: "var(--ink)", "stroke-width": 1.6, "stroke-dasharray": "6 4" }));
+      gPrice.append(s("line", { x1: xEnd, x2: xEnd, y1: m.t, y2: m.t + priceH, stroke: "var(--axis)", "stroke-width": 1, opacity: 0.7 }));
+      if (xa + 120 < m.l + iw) svg.append(s("text", { class: "levellabel", x: xa + 8, y: m.t + 14 }, `прогноз на ${FULL_HORIZONS.find(([v]) => v === hz)[1]} →`));
+      if (xEnd > m.l && xEnd < m.l + iw - 8) {
+        const placed = [];
+        [[0.9, 1, "95%"], [0.5, 1, "75%"], [null, 0, "50%"], [0.5, 0, "25%"], [0.9, 0, "5%"]].forEach(([central, side, tag]) => {
+          const v = central ? bandAt(fc, dd, anchor, daysOf(fcC), central)[side] : anchor, yy = y(v);
+          if (yy < m.t + 6 || yy > m.t + priceH - 4 || placed.some((p) => Math.abs(p - yy) < 14)) return;
+          placed.push(yy);
+          svg.append(s("text", { x: xEnd + 6, y: yy + 4, class: central ? "" : "endlabel" }, `${tag} ${price(v)}`));
+        });
+      }
+    }
+
+    // Прогноз из прошлой точки и что было на самом деле.
+    let pinInfo = null;
+    if (pin !== null && pinVol) {
+      const p0 = d.c[pin], steps = Math.max(2, Math.round(fcC));
+      const samples = 60;
+      const poly = (central) => {
+        const up = [], down = [];
+        for (let k = 0; k <= samples; k++) {
+          const f = (fcC * k) / samples, [l, u] = bandAt(pinVol, dd, p0, daysOf(f), central);
+          up.push(`${x(pin + f).toFixed(1)},${y(u).toFixed(1)}`); down.unshift(`${x(pin + f).toFixed(1)},${y(l).toFixed(1)}`);
+        }
+        return [...up, ...down].join(" ");
+      };
+      gPrice.append(s("polygon", { points: poly(0.9), fill: "var(--series-2)", "fill-opacity": 0.14, stroke: "var(--series-2)", "stroke-opacity": 0.6, "stroke-dasharray": "4 3" }));
+      gPrice.append(s("polygon", { points: poly(0.68), fill: "var(--series-2)", "fill-opacity": 0.2 }));
+      gPrice.append(s("line", { x1: x(pin), x2: x(pin + fcC), y1: y(p0), y2: y(p0), stroke: "var(--series-2)", "stroke-width": 1.4, "stroke-dasharray": "6 4" }));
+      gPrice.append(s("circle", { cx: x(pin), cy: y(p0), r: 4.5, fill: "var(--series-2)", stroke: "var(--surface)", "stroke-width": 2 }));
+      const [l68, h68] = bandAt(pinVol, dd, p0, hz, 0.68), [l90, h90] = bandAt(pinVol, dd, p0, hz, 0.9);
+      const target = pin + steps, done = target <= (d.partial ? n - 2 : n - 1);
+      pinInfo = { p0, at: d.times[pin], l68, h68, l90, h90, done, actual: done ? d.c[target] : null, when: done ? d.times[target] : null, vol: pinVol.vol_year };
+      if (done) {
+        const v = d.c[target];
+        const color = v >= l68 && v <= h68 ? "var(--good)" : v >= l90 && v <= h90 ? "var(--warning)" : "var(--critical)";
+        gPrice.append(s("circle", { cx: x(target), cy: y(v), r: 5.5, fill: color, stroke: "var(--surface)", "stroke-width": 2 }));
+        pinInfo.color = color;
+      }
+    }
+
+    // Уровень покупки или выхода по стратегии.
+    const level = pair.flip_level;
+    if (level && level > lo && level < hi) {
+      gPrice.append(s("line", { x1: m.l, x2: m.l + iw, y1: y(level), y2: y(level), stroke: "var(--ink-2)", "stroke-width": 1, opacity: 0.55 }));
+      gPrice.append(s("text", { class: "levellabel", x: m.l + 8, y: y(level) - 6 }, `${pair.uptrend ? "уровень выхода" : "уровень покупки"} ${price(level)}`));
+    }
+
+    // Средние за 50, 100 и 200 дней (только на дневных свечах).
+    for (const sv of smaVis) {
+      let path = "", pen = false;
+      sv.vals.forEach((v, k) => { if (v === null) { pen = false; return; } path += `${pen ? "L" : "M"}${x(bars[k].mid).toFixed(1)},${y(v).toFixed(1)}`; pen = true; });
+      if (path) gPrice.append(s("path", { d: path, fill: "none", stroke: sv.color, "stroke-width": 1.5, opacity: 0.9 }));
+    }
+
+    // Свечи и объём.
+    const bodyW = Math.max(1, Math.min(18, ppc * group * 0.66));
+    for (const b of bars) {
+      const up = b.c >= b.o, color = up ? "var(--good)" : "var(--critical)", xx = x(b.mid);
+      gVol.append(s("rect", { x: xx - bodyW / 2, y: volBase - (b.v / vMax) * volH, width: bodyW, height: Math.max(0.5, (b.v / vMax) * volH), fill: color, opacity: 0.45 }));
+      gPrice.append(s("line", { x1: xx, x2: xx, y1: y(b.h), y2: y(b.l), stroke: color, "stroke-width": 1 }));
+      const top = y(Math.max(b.o, b.c)), bottom = y(Math.min(b.o, b.c));
+      gPrice.append(s("rect", { x: xx - bodyW / 2, y: top, width: bodyW, height: Math.max(1, bottom - top), fill: up ? "var(--surface)" : color, stroke: color, "stroke-width": 1 }));
+    }
+    svg.append(gVol, gPrice);
+    if (pin !== null) svg.append(s("circle", { cx: x(pin), cy: y(d.c[pin]), r: 4.5, fill: "var(--series-2)", stroke: "var(--surface)", "stroke-width": 2, "clip-path": `url(#${uid}p)` }));
+
+    // Последняя цена: линия и метка на шкале.
+    const lastY = y(anchor);
+    if (lastY > m.t && lastY < m.t + priceH) {
+      svg.append(s("line", { x1: m.l, x2: m.l + iw, y1: lastY, y2: lastY, stroke: "var(--accent)", "stroke-width": 1, opacity: 0.45, "stroke-dasharray": "2 3" }));
+      svg.append(s("rect", { x: m.l + iw + 2, y: lastY - 10, width: m.r - 4, height: 20, rx: 5, fill: "var(--accent)" }));
+      svg.append(s("text", { x: m.l + iw + 2 + (m.r - 4) / 2, y: lastY + 4, "text-anchor": "middle", style: "fill:var(--accent-ink);font-weight:700" }, price(anchor)));
+    }
+
+    // Полоса навигации: вся история и окно текущего вида.
+    const navEnd = n + fcC * 1.08 + 2;
+    const navX = (idx) => m.l + (idx / navEnd) * iw;
+    {
+      svg.append(s("rect", { x: m.l, y: navTop, width: iw, height: navH, rx: 6, fill: "var(--surface-2)", stroke: "var(--border)" }));
+      const stride = Math.max(1, Math.ceil(n / iw));
+      let nlo = Infinity, nhi = -Infinity;
+      for (let i = 0; i < n; i += stride) { nlo = Math.min(nlo, d.c[i]); nhi = Math.max(nhi, d.c[i]); }
+      const nlog = nhi / nlo > 3, nt = (v) => (nlog ? Math.log(v) : v);
+      const ny = (v) => navTop + navH - 5 - ((nt(v) - nt(nlo)) / (nt(nhi) - nt(nlo) || 1)) * (navH - 10);
+      let path = "";
+      for (let i = 0; i < n; i += stride) path += `${i ? "L" : "M"}${navX(i).toFixed(1)},${ny(d.c[i]).toFixed(1)}`;
+      path += `L${navX(n - 1).toFixed(1)},${ny(d.c[n - 1]).toFixed(1)}`;
+      svg.append(s("path", { d: path, fill: "none", stroke: "var(--ink-2)", "stroke-width": 1.2, opacity: 0.8 }));
+      if (showFc) svg.append(s("rect", { x: navX(n - 1), y: navTop + 1, width: Math.max(1, navX(n - 1 + fcC) - navX(n - 1)), height: navH - 2, fill: "var(--series-1)", opacity: 0.18 }));
+      const wx0 = Math.max(m.l, navX(full.start)), wx1 = Math.min(m.l + iw, navX(full.end));
+      svg.append(s("rect", { x: wx0, y: navTop, width: Math.max(4, wx1 - wx0), height: navH, rx: 6, fill: "var(--accent)", "fill-opacity": 0.14, stroke: "var(--accent)", "stroke-width": 1.5 }));
+      for (const hx of [wx0, wx1]) svg.append(s("rect", { x: hx - 3, y: navTop + navH / 2 - 9, width: 6, height: 18, rx: 3, fill: "var(--accent)" }));
+    }
+
+    // Перекрестие с метками цены и времени, подсказка.
+    const crossV = s("line", { y1: m.t, y2: volBase, stroke: "var(--ink-2)", "stroke-width": 1, "stroke-dasharray": "4 3", opacity: 0.8 });
+    const crossH = s("line", { x1: m.l, x2: m.l + iw, stroke: "var(--ink-2)", "stroke-width": 1, "stroke-dasharray": "4 3", opacity: 0.8 });
+    const yTagBox = s("rect", { x: m.l + iw + 2, width: m.r - 4, height: 20, rx: 5, fill: "var(--ink)" });
+    const yTagText = s("text", { x: m.l + iw + 2 + (m.r - 4) / 2, "text-anchor": "middle", style: "fill:var(--surface);font-weight:650" });
+    const xTagBox = s("rect", { y: timeTop + 1, height: 20, rx: 5, fill: "var(--ink)" });
+    const xTagText = s("text", { y: timeTop + 15, "text-anchor": "middle", style: "fill:var(--surface);font-weight:650" });
+    const cross = s("g", { style: "display:none", "pointer-events": "none" }, crossV, crossH, yTagBox, yTagText, xTagBox, xTagText);
+    svg.append(cross);
+    const tip = h("div", { class: "tip", role: "status" });
+    const autoBtn = full.yManual ? h("button", { type: "button", class: "full-auto", title: "Вернуть автоматический масштаб цен",
+      onclick: () => { full.yManual = null; drawFull(); } }, "Авто-масштаб") : null;
+    host.replaceChildren(svg, tip, ...(autoBtn ? [autoBtn] : []));
+
+    const fmtT = (t) => (intraday ? when(t.toISOString()) : iv.key === "1M" ? monthYear.format(t) : dayf.format(t));
+    full.geo = { W, H, m, iw, priceH, volTop, volBase, timeTop, navTop, navH, ppc, x, idxAt, y, yToPrice, ty, fromT, lo, hi, logScale,
+                 navX, navEnd, n, cross, crossV, crossH, yTagBox, yTagText, xTagBox, xTagText, tip, host, bars, group, smaVis, fmtT,
+                 showFc, fcC, dd, anchor, anchorTime, daysOf, timeAt };
+    if (full.pointer && !full.drag) hoverFull(...full.pointer);
+    drawFullStats(Math.max(0, Math.floor(full.start + 0.5)), Math.min(n, Math.ceil(full.end - 0.5)), pinInfo);
+  }
+
+  function zoneAt(px, py) {
+    const g = full.geo;
+    if (!g) return "none";
+    if (py >= g.navTop && py <= g.navTop + g.navH && px >= g.m.l && px <= g.m.l + g.iw) return "nav";
+    if (px > g.m.l + g.iw && py <= g.m.t + g.priceH) return "yaxis";
+    if (py > g.timeTop && py < g.navTop && px <= g.m.l + g.iw) return "xaxis";
+    if (px >= g.m.l && px <= g.m.l + g.iw && py >= g.m.t && py <= g.volBase) return "plot";
+    return "none";
+  }
+
+  function hoverFull(px, py) {
+    const g = full.geo;
+    if (!g) return;
+    const d = full.data, fc = full.pair.forecast;
+    const row = (label, value) => h("div", { class: "r" }, label, h("b", {}, value));
+    if (zoneAt(px, py) !== "plot") { g.cross.style.display = "none"; g.tip.style.display = "none"; return; }
+    g.cross.style.display = "";
+    g.crossH.setAttribute("y1", py); g.crossH.setAttribute("y2", py);
+    const inPrice = py <= g.m.t + g.priceH;
+    for (const el of [g.crossH, g.yTagBox, g.yTagText]) el.style.display = inPrice ? "" : "none";
+    const cursorPrice = g.yToPrice(py);
+    if (inPrice) { g.yTagBox.setAttribute("y", py - 10); g.yTagText.setAttribute("y", py + 4); g.yTagText.textContent = price(cursorPrice); }
+    const idx = g.idxAt(px);
+    let lines, xx, t;
+    if (g.showFc && idx > g.n - 1 + 0.5) {
+      const f = Math.min(g.fcC, idx - (g.n - 1));
+      const days = g.daysOf(f);
+      t = new Date(g.anchorTime.getTime() + days * DAY);
+      xx = g.x(g.n - 1 + f);
+      const [l50, h50] = bandAt(fc, g.dd, g.anchor, days, 0.5), [l90, h90] = bandAt(fc, g.dd, g.anchor, days, 0.9);
+      lines = [h("div", { class: "d" }, `Прогноз на ${g.fmtT(t)}`),
+        row("Середина (50%)", price(g.anchor)),
+        row("Половина исходов", `${price(l50)} – ${price(h50)}`),
+        row("90% исходов", `${price(l90)} – ${price(h90)}`)];
+      if (inPrice) {
+        const p = chanceAbove(fc, g.dd, g.anchor, days, cursorPrice);
+        if (p !== null) lines.push(row(cursorPrice >= g.anchor ? `Выше ${price(cursorPrice)}` : `Ниже ${price(cursorPrice)}`, fmtProb(cursorPrice >= g.anchor ? p : 1 - p)));
+      }
+      if (idx > g.n - 1 + g.fcC) lines.push(h("div", { class: "r" }, "дальше срока прогноза"));
+    } else {
+      const k = g.bars.reduce((best, b, j) => (Math.abs(b.mid - idx) < Math.abs(g.bars[best].mid - idx) ? j : best), 0);
+      const b = g.bars[k];
+      if (!b) { g.tip.style.display = "none"; return; }
+      xx = g.x(b.mid);
+      t = b.t;
+      const change = (b.c / b.o - 1) * 100;
+      lines = [h("div", { class: "d" }, g.group > 1 ? `${g.fmtT(b.t)} — ${g.fmtT(d.times[b.j - 1])}` : g.fmtT(b.t)),
+        row("Открытие", price(b.o)), row("Максимум", price(b.h)), row("Минимум", price(b.l)),
+        row("Закрытие", `${price(b.c)} (${signed(change, nf1)}%)`),
+        row("Объём", `${nf0.format(b.v / 1e6)} млн USDT`),
+        ...g.smaVis.filter((sv) => sv.vals[k] !== null).map((sv) => row(`Средняя ${sv.w} дн.`, price(sv.vals[k])))];
+      if (g.showFc && b.j < g.n) lines.push(h("div", { class: "r hint" }, "щелчок — прогноз из этой точки"));
+    }
+    g.crossV.setAttribute("x1", xx); g.crossV.setAttribute("x2", xx);
+    const label = g.fmtT(t), wTag = Math.max(64, label.length * 7 + 14);
+    g.xTagBox.setAttribute("x", Math.max(g.m.l, Math.min(g.m.l + g.iw - wTag, xx - wTag / 2))); g.xTagBox.setAttribute("width", wTag);
+    g.xTagText.setAttribute("x", Math.max(g.m.l + wTag / 2, Math.min(g.m.l + g.iw - wTag / 2, xx))); g.xTagText.textContent = label;
+    g.tip.replaceChildren(...lines);
+    g.tip.style.display = "block";
+    const tw = g.tip.offsetWidth;
+    g.tip.style.left = `${Math.max(0, Math.min(g.W - tw, px > g.W / 2 ? px - tw - 18 : px + 18))}px`;
+    g.tip.style.top = `${Math.max(4, Math.min(g.priceH - g.tip.offsetHeight, py - 20))}px`;
+  }
+
+  // Навигация мышью, тачем и клавиатурой. Обработчики висят на контейнере, поэтому перерисовка их не сбрасывает.
+  function attachFullEvents(host) {
+    const pt = (evt) => { const r = host.getBoundingClientRect(); return [evt.clientX - r.left, evt.clientY - r.top]; };
+    const cursorFor = (zone, px) => {
+      if (zone === "yaxis") return "ns-resize";
+      if (zone === "xaxis") return "ew-resize";
+      if (zone === "nav") { const g = full.geo; const a = g.navX(full.start), b = g.navX(full.end); return Math.abs(px - a) < 8 || Math.abs(px - b) < 8 ? "ew-resize" : px > a && px < b ? "grab" : "pointer"; }
+      if (zone === "plot") return full.drag ? "grabbing" : "crosshair";
+      return "default";
+    };
+    const pinchState = () => { const [a, b] = [...full.touches.values()]; return { dist: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, mid: (a[0] + b[0]) / 2 }; };
+
+    host.addEventListener("pointerdown", (evt) => {
+      const g = full.geo;
+      if (!g || evt.button > 0 || evt.target.closest("button")) return;
+      const [px, py] = pt(evt);
+      host.focus({ preventScroll: true });
+      if (evt.pointerType === "touch") full.touches.set(evt.pointerId, [px, py]);
+      if (full.touches.size === 2) {
+        const p = pinchState();
+        full.drag = { mode: "pinch", dist: p.dist, start: full.start, end: full.end, at: g.idxAt(p.mid) };
+        return;
+      }
+      const zone = zoneAt(px, py);
+      if (zone === "none") return;
+      const base = { px, py, start: full.start, end: full.end, lo: g.lo, hi: g.hi, log: g.logScale, moved: false, id: evt.pointerId };
+      if (zone === "nav") {
+        const a = g.navX(full.start), b = g.navX(full.end);
+        let mode = Math.abs(px - a) < 8 ? "nav-left" : Math.abs(px - b) < 8 ? "nav-right" : "nav-move";
+        if (mode === "nav-move" && (px < a || px > b)) {
+          const half = (full.end - full.start) / 2, at = ((px - g.m.l) / g.iw) * g.navEnd;
+          clampView(at - half, at + half);
+          base.start = full.start; base.end = full.end;
+          scheduleDraw();
+        }
+        full.drag = { ...base, mode };
+      } else {
+        full.drag = { ...base, mode: zone === "yaxis" ? "yscale" : zone === "xaxis" ? "xscale" : "pan" };
+      }
+      host.setPointerCapture(evt.pointerId);
+      host.style.cursor = cursorFor(zone, px);
+      if (full.geo) { full.geo.cross.style.display = "none"; full.geo.tip.style.display = "none"; }
+    });
+
+    host.addEventListener("pointermove", (evt) => {
+      const g = full.geo;
+      if (!g) return;
+      const [px, py] = pt(evt);
+      if (evt.pointerType === "touch" && full.touches.has(evt.pointerId)) full.touches.set(evt.pointerId, [px, py]);
+      const drag = full.drag;
+      if (!drag) {
+        full.pointer = [px, py];
+        host.style.cursor = cursorFor(zoneAt(px, py), px);
+        hoverFull(px, py);
+        return;
+      }
+      if (drag.mode === "pinch") {
+        if (full.touches.size < 2) return;
+        const p = pinchState(), factor = drag.dist / p.dist, span = (drag.end - drag.start) * factor;
+        const frac = (drag.at - drag.start) / (drag.end - drag.start);
+        clampView(drag.at - frac * span, drag.at - frac * span + span);
+        scheduleDraw();
+        return;
+      }
+      if (evt.pointerId !== drag.id) return;
+      const dx = px - drag.px, dy = py - drag.py;
+      if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+      const per = g.iw / (drag.end - drag.start);
+      if (drag.mode === "pan") {
+        const shift = -dx / per;
+        clampView(drag.start + shift, drag.end + shift);
+        if (full.yManual) {
+          const t = (dy / g.priceH) * (g.ty(drag.hi) - g.ty(drag.lo));
+          full.yManual = { lo: g.fromT(g.ty(drag.lo) + t), hi: g.fromT(g.ty(drag.hi) + t), log: drag.log };
+        }
+      } else if (drag.mode === "yscale") {
+        const k = Math.exp(dy * 0.006), mid = (g.ty(drag.lo) + g.ty(drag.hi)) / 2, half = ((g.ty(drag.hi) - g.ty(drag.lo)) / 2) * k;
+        full.yManual = { lo: g.fromT(mid - half), hi: g.fromT(mid + half), log: drag.log };
+      } else if (drag.mode === "xscale") {
+        const span = (drag.end - drag.start) * Math.exp(-dx * 0.006);
+        clampView(drag.end - span, drag.end);
+      } else {
+        const shift = (dx / g.iw) * g.navEnd;
+        if (drag.mode === "nav-move") clampView(drag.start + shift, drag.end + shift);
+        if (drag.mode === "nav-left") clampView(Math.min(drag.start + shift, drag.end - 12), drag.end);
+        if (drag.mode === "nav-right") clampView(drag.start, Math.max(drag.end + shift, drag.start + 12));
+      }
+      scheduleDraw();
+    });
+
+    const finish = (evt) => {
+      full.touches.delete(evt.pointerId);
+      const drag = full.drag;
+      if (!drag) return;
+      if (drag.mode === "pinch") { if (full.touches.size < 2) full.drag = null; return; }
+      if (evt.pointerId !== drag.id) return;
+      full.drag = null;
+      const [px, py] = pt(evt);
+      if (evt.type === "pointerup" && drag.mode === "pan" && !drag.moved && full.geo && full.geo.showFc) {
+        // Щелчок по прошлой свече — показать прогноз, который модель дала бы из этой точки.
+        const g = full.geo, idx = g.idxAt(px);
+        const b = g.bars.reduce((best, bar) => (Math.abs(bar.mid - idx) < Math.abs(best.mid - idx) ? bar : best), g.bars[0]);
+        const target = b ? b.j - 1 : null;
+        if (target !== null && target < g.n - 1 && idx <= g.n - 1 + 0.5) full.pin = full.pin === target ? null : target;
+        else if (idx > g.n - 1 + 0.5) full.pin = null;
+      }
+      host.style.cursor = cursorFor(zoneAt(px, py), px);
+      full.pointer = evt.pointerType === "mouse" ? [px, py] : null;
+      drawFull();
+    };
+    host.addEventListener("pointerup", finish);
+    host.addEventListener("pointercancel", finish);
+    host.addEventListener("pointerleave", () => { if (!full.drag && full.geo) { full.pointer = null; full.geo.cross.style.display = "none"; full.geo.tip.style.display = "none"; } });
+    host.addEventListener("dblclick", (evt) => {
+      const [px, py] = pt(evt);
+      if (zoneAt(px, py) === "yaxis") full.yManual = null; else resetView();
+      drawFull();
+    });
+    host.addEventListener("wheel", (evt) => {
+      const g = full.geo;
+      if (!g) return;
+      evt.preventDefault();
+      const [px, py] = pt(evt);
+      const zone = zoneAt(px, py);
+      const unit = evt.deltaMode === 1 ? 32 : evt.deltaMode === 2 ? 400 : 1;
+      const dX = evt.deltaX * unit, dY = evt.deltaY * unit;
+      if (zone === "yaxis") {
+        const k = Math.exp(dY * 0.0015), mid = (g.ty(g.lo) + g.ty(g.hi)) / 2, half = ((g.ty(g.hi) - g.ty(g.lo)) / 2) * k;
+        full.yManual = { lo: g.fromT(mid - half), hi: g.fromT(mid + half), log: g.logScale };
+        scheduleDraw();
+      } else if (Math.abs(dX) > Math.abs(dY) || evt.shiftKey) {
+        panFull(((evt.shiftKey ? dY : dX) / g.iw) * (full.end - full.start));
+      } else {
+        zoomFull(Math.exp(dY * 0.0015), zone === "plot" || zone === "xaxis" ? g.idxAt(px) : undefined);
+      }
+      full.pointer = [px, py];
+    }, { passive: false });
+    host.addEventListener("keydown", (evt) => {
+      if (!full.data) return;
+      const span = full.end - full.start;
+      const keys = {
+        ArrowLeft: () => panFull(-Math.max(1, span * 0.08)), ArrowRight: () => panFull(Math.max(1, span * 0.08)),
+        ArrowUp: () => zoomFull(1 / 1.25), ArrowDown: () => zoomFull(1.25), "+": () => zoomFull(1 / 1.25), "=": () => zoomFull(1 / 1.25),
+        "-": () => zoomFull(1.25), Home: () => { resetView(); drawFull(); }, End: () => { resetView(); drawFull(); },
+      };
+      if (keys[evt.key]) { keys[evt.key](); evt.preventDefault(); }
+    });
+  }
+
+  function drawFullStats(s0, e0, pinInfo) {
+    const box = document.getElementById("full-stats");
+    if (!box) return;
+    const d = full.data, pair = full.pair, iv = fullIv(), n = d.t.length;
+    const intraday = iv.key === "1h" || iv.key === "4h";
+    const fmtT = (t) => (intraday ? when(t.toISOString()) : iv.key === "1M" ? monthYear.format(t) : dayf.format(t));
+    const item = (k, v, sub, cls) => h("div", { class: `stat${cls ? ` ${cls}` : ""}` }, h("span", {}, k), h("b", { class: "num" }, v), sub ? h("small", {}, sub) : null);
+    const parts = [];
+    if (e0 - s0 >= 2) {
+      let hi = -Infinity, lo = Infinity, hiAt = s0, loAt = s0, vol = 0;
+      const rets = [];
+      for (let k = s0; k < e0; k++) {
+        if (d.h[k] > hi) { hi = d.h[k]; hiAt = k; }
+        if (d.l[k] < lo) { lo = d.l[k]; loAt = k; }
+        vol += d.v ? d.v[k] : 0;
+        if (k > s0) rets.push(Math.log(d.c[k] / d.c[k - 1]));
+      }
+      const mean = rets.reduce((a, b) => a + b, 0) / Math.max(1, rets.length);
+      const sd = Math.sqrt(rets.reduce((a, r) => a + (r - mean) ** 2, 0) / Math.max(1, rets.length - 1));
+      parts.push(
+        h("h4", {}, "Показанный период"),
+        item("С", fmtT(d.times[s0])), item("По", `${fmtT(d.times[e0 - 1])}${d.partial && e0 === n ? " (идёт)" : ""}`),
+        item("Свечей", nf0.format(e0 - s0)),
+        item("Изменение", moveText(d.c[e0 - 1] / d.o[s0] - 1)),
+        item("Максимум", price(hi), fmtT(d.times[hiAt])),
+        item("Минимум", price(lo), fmtT(d.times[loAt])),
+        item("Объём", `${nf0.format(vol / 1e6)} млн USDT`, `в среднем ${nf0.format(vol / Math.max(1, e0 - s0) / 1e6)} млн за свечу`),
+        item("Волатильность", rets.length > 5 ? `${nf0.format(sd * Math.sqrt((365 * DAY) / iv.ms) * 100)}% годовых` : "—"));
+    }
+    const fc = pair.forecast, hz = full.horizon;
+    if (fcShown()) {
+      const p0 = d.c[n - 1], dd = distFor(fc, hz);
+      const [l50, h50] = bandAt(fc, dd, p0, hz, 0.5), [l68, h68] = bandAt(fc, dd, p0, hz, 0.68), [l90, h90] = bandAt(fc, dd, p0, hz, 0.9);
+      const step = niceStep(p0 * 0.05);
+      let up = Math.ceil(p0 / step) * step; if (up - p0 < step / 2) up += step;
+      let down = Math.floor(p0 / step) * step; if (p0 - down < step / 2) down -= step;
+      const label = FULL_HORIZONS.find(([v]) => v === hz)[1];
+      const pUp = chanceAbove(fc, dd, p0, hz, up), pDown = chanceAbove(fc, dd, p0, hz, down);
+      parts.push(
+        h("h4", {}, `Прогноз на ${label}`),
+        item("Середина", price(p0), "рост и падение равновероятны: направление не угадывается"),
+        item("Половина исходов", `${price(l50)} – ${price(h50)}`, `${moveText(l50 / p0 - 1)} … ${moveText(h50 / p0 - 1)}`),
+        item("68% исходов", `${price(l68)} – ${price(h68)}`, `${moveText(l68 / p0 - 1)} … ${moveText(h68 / p0 - 1)}`),
+        item("90% исходов", `${price(l90)} – ${price(h90)}`, `${moveText(l90 / p0 - 1)} … ${moveText(h90 / p0 - 1)}`),
+        item(`Выше ${price(up)}`, fmtProb(pUp)),
+        item(`Ниже ${price(down)}`, fmtProb(below(pDown))),
+        pair.flip_level ? item(pair.uptrend ? "Ниже уровня выхода" : "Выше уровня покупки", fmtProb(pair.uptrend
+          ? below(chanceAbove(fc, dd, p0, hz, pair.flip_level)) : chanceAbove(fc, dd, p0, hz, pair.flip_level)), price(pair.flip_level)) : null);
+      const bt = backtestFull();
+      if (bt.total >= 30) {
+        parts.push(h("h4", {}, "Как прогноз попадал раньше"),
+          item("Внутри 68%", fmtProb(bt.in68), "должно быть около 68%"),
+          item("Внутри 90%", fmtProb(bt.in90), "должно быть около 90%"),
+          h("p", { class: "sub" }, `${nf0.format(bt.total)} проверок на этой истории по упрощённой модели (волатильность за 30 дней до точки). Щёлкните по любой прошлой свече, чтобы увидеть такой прогноз на графике.`));
+      }
+      if (pinInfo) {
+        const v = pinInfo.actual;
+        const verdict = !pinInfo.done ? "срок ещё не наступил"
+          : v >= pinInfo.l68 && v <= pinInfo.h68 ? "внутри 68% — как и ожидалось"
+          : v >= pinInfo.l90 && v <= pinInfo.h90 ? "между 68% и 90% — бывает в каждом пятом случае"
+          : "за пределами 90% — редкое движение";
+        parts.push(h("h4", {}, "Прогноз из прошлого"),
+          item("Точка", price(pinInfo.p0), fmtT(pinInfo.at)),
+          item("68% исходов", `${price(pinInfo.l68)} – ${price(pinInfo.h68)}`),
+          item("90% исходов", `${price(pinInfo.l90)} – ${price(pinInfo.h90)}`),
+          item("Волатильность тогда", `${nf0.format(pinInfo.vol * 100)}% годовых`),
+          pinInfo.done ? item("Цена через срок", price(v), `${fmtT(pinInfo.when)} · ${moveText(v / pinInfo.p0 - 1)}`) : null,
+          h("p", { class: "verdict", style: pinInfo.color ? `--dot:${pinInfo.color}` : null }, verdict),
+          h("p", { class: "sub" }, "Esc или щелчок по той же свече — убрать."));
+      }
+    }
+    box.replaceChildren(...parts.filter(Boolean));
   }
 
   const market = { list: null, listAt: 0, loadingList: false, kind: "crypto", query: "", symbol: "SOLUSDT",
@@ -1282,7 +2206,11 @@
   });
 
   let resizeTimer = 0;
-  addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(drawCharts, 120); });
+  addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { drawCharts(); if (fullDialog && fullDialog.open) drawFull(); }, 120);
+  });
+  setInterval(tickPrices, 5000);
 
   refresh();
   setInterval(refresh, 30000);

@@ -56,6 +56,27 @@ class SignalTest(unittest.TestCase):
         self.assertFalse(signal["uptrend"])
         self.assertEqual(len(signal["series"]["dates"]), len(signal["series"]["sma200"]))
 
+    def test_buy_level_drifts_down_when_price_stands_still(self):
+        from dashboard.data import flat_projection
+
+        closes = pd.Series([400.0 - i for i in range(260)])        # падение с 400 до 141
+        flat = flat_projection(closes, 141.0)
+        self.assertLess(flat["levels"]["90"], flat["levels"]["30"])  # уровень покупки снижается сам,
+        self.assertIsNone(flat["days_to_flip"])                      # но к застывшей цене лишь подходит
+        self.assertEqual(flat_projection(closes, 175.0)["days_to_flip"], 32)  # чуть выше — сигнал через месяц
+        self.assertEqual(flat_projection(closes[:100], 141.0), {"levels": {}, "days_to_flip": None})
+
+    def test_downtrend_explains_what_the_robot_waits_for(self):
+        from dashboard.data import headline
+
+        signal = pair_signal("BTC/USDT", candles([400 - i for i in range(260)]), NOW)
+        self.assertEqual(signal["flip_window"], 100)  # средняя из трёх при ровном падении — за 100 дней
+        self.assertGreater(signal["distance_now_pct"], 0)
+        text = " ".join(headline([signal], {"open": [], "closed": []}, {"vetoes": []}, {"running": True})["notes"])
+        self.assertIn("средней цены за 100 дней", text)
+        self.assertIn("выше цены", text)
+        self.assertIn("через месяц он будет", text)
+
     def test_number_formatting_is_russian(self):
         self.assertEqual(fmt_price(77791.09), "77 791")
         self.assertEqual(fmt_price(0.5234), "0,52")
@@ -323,6 +344,57 @@ class MarketAssetTest(StateTest):
         cache = MarketCache()
         first = self.asset("BTCUSDT", cache)
         self.assertIs(self.asset("BTCUSDT", cache), first)
+
+
+def kline_frame(count: int, step: timedelta, end: datetime) -> pd.DataFrame:
+    dates = [end - step * (count - 1 - i) for i in range(count)]  # последняя свеча открыта в `end`
+    close = [100.0 + i for i in range(count)]
+    return pd.DataFrame({"date": pd.to_datetime(dates, utc=True), "open": close, "high": [c + 1 for c in close],
+                         "low": [c - 1 for c in close], "close": close, "volume": [5e6] * count,
+                         "close_time": pd.to_datetime([d + step for d in dates], utc=True)})
+
+
+class FullChartTest(unittest.TestCase):
+    def test_long_history_with_volume(self):
+        from dashboard.data import market_candles
+
+        asked = []
+
+        def history(symbol, interval, count):
+            asked.append((symbol, interval, count))
+            return kline_frame(min(count, 3400), timedelta(days=1), datetime.now(timezone.utc) - timedelta(hours=2))
+
+        cache = MarketCache()
+        payload = market_candles("btcusdt", "1d", 99999, cache, lambda: LISTING, history)
+        self.assertEqual(asked, [("BTCUSDT", "1d", 4000)])           # запрос ограничен сверху
+        self.assertEqual(len(payload["c"]), 3400)
+        self.assertEqual(payload["v"][0], 5e6)                        # объёмы идут вместе со свечами
+        self.assertTrue(payload["partial"])                           # текущий день ещё идёт
+        self.assertIs(market_candles("BTCUSDT", "1d", 99999, cache, lambda: LISTING, history), payload)
+        json.dumps(payload)
+
+    def test_bad_requests_are_rejected(self):
+        from dashboard.data import market_candles
+
+        def history(*args):
+            raise AssertionError("сеть не должна вызываться")
+
+        for symbol, interval in (("SOLUSDT", "1d"), ("BTCUSDT", "2d"), ("../x", "1h"), ("BTCUSDT", "1s")):
+            self.assertIsNone(market_candles(symbol, interval, 100, MarketCache(), lambda: LISTING, history))
+
+    def test_live_prices_only_for_listed_pairs(self):
+        from dashboard.data import market_prices
+
+        seen = []
+
+        def tickers(symbols):
+            seen.append(symbols)
+            return [{"symbol": s, "lastPrice": "358.5", "priceChangePercent": "-1.25"} for s in symbols]
+
+        prices = market_prices(["btcusdt", "SOLUSDT", "../x", "NVDABUSDT"], MarketCache(), lambda: LISTING, tickers)
+        self.assertEqual(seen, [["BTCUSDT", "NVDABUSDT"]])
+        self.assertEqual(prices["BTCUSDT"], {"price": 358.5, "change_pct": -1.25})
+        self.assertEqual(market_prices(["SOLUSDT"], MarketCache(), lambda: LISTING, tickers), {})
 
 
 if __name__ == "__main__":

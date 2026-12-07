@@ -11,7 +11,7 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
 
-from .data import MarketCache, build_state, market_asset, market_universe
+from .data import MarketCache, build_state, market_asset, market_candles, market_prices, market_universe
 
 STATIC = Path(__file__).resolve().parent / "static"
 
@@ -55,6 +55,30 @@ def asset(symbol: str) -> JSONResponse:
         return JSONResponse({"error": "Данные по паре недоступны: нет связи с зеркалом Binance"}, status_code=503, headers=NO_STORE)
     if payload is None:
         return JSONResponse({"error": "Такой пары к USDT нет на споте Binance"}, status_code=404, headers=NO_STORE)
+    return JSONResponse(payload, headers=NO_STORE)
+
+
+@app.get("/api/candles")
+def candles(symbol: str, interval: str = "1d", count: int = 1000) -> JSONResponse:
+    """Свечи за длинный период — для полноэкранного графика."""
+    try:
+        with _market_lock:
+            payload = market_candles(symbol, interval, count, _cache)
+    except Exception:
+        return JSONResponse({"error": "Свечи недоступны: нет связи с зеркалом Binance"}, status_code=503, headers=NO_STORE)
+    if payload is None:
+        return JSONResponse({"error": "Нет такой пары или размера свечей"}, status_code=404, headers=NO_STORE)
+    return JSONResponse(payload, headers=NO_STORE)
+
+
+@app.get("/api/prices")
+def prices(symbols: str) -> JSONResponse:
+    """Текущие цены нескольких пар (до 12) — для живого обновления."""
+    try:
+        with _market_lock:
+            payload = market_prices(symbols.split(","), _cache)
+    except Exception:
+        return JSONResponse({"error": "Цены недоступны"}, status_code=503, headers=NO_STORE)
     return JSONResponse(payload, headers=NO_STORE)
 
 

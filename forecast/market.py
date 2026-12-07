@@ -83,10 +83,13 @@ def universe(timeout: float = 30) -> list[dict]:
     return sorted(out, key=lambda row: -row["volume_usd"])
 
 
-def klines(symbol: str, interval: str, limit: int = 1000, start_ms: int | None = None, timeout: float = 20) -> pd.DataFrame:
+def klines(symbol: str, interval: str, limit: int = 1000, start_ms: int | None = None, timeout: float = 20,
+           end_ms: int | None = None) -> pd.DataFrame:
     params = {"symbol": symbol, "interval": interval, "limit": limit}
     if start_ms is not None:
         params["startTime"] = start_ms
+    if end_ms is not None:
+        params["endTime"] = end_ms
     rows = _get("klines", params, timeout=timeout)
     return pd.DataFrame({
         "date": pd.to_datetime([r[0] for r in rows], unit="ms", utc=True),
@@ -94,6 +97,7 @@ def klines(symbol: str, interval: str, limit: int = 1000, start_ms: int | None =
         "high": [float(r[2]) for r in rows],
         "low": [float(r[3]) for r in rows],
         "close": [float(r[4]) for r in rows],
+        "volume": [float(r[7]) for r in rows],
         "close_time": pd.to_datetime([r[6] for r in rows], unit="ms", utc=True),
     })
 
@@ -110,3 +114,25 @@ def history(symbol: str, interval: str, days: int) -> pd.DataFrame:
             break
         start = int(frame["date"].iloc[-1].timestamp() * 1000) + 1
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+def recent(symbol: str, interval: str, count: int) -> pd.DataFrame:
+    """Последние `count` свечей, запрашиваются кусками по 1000 от конца к началу."""
+    frames, end = [], None
+    while count > 0:
+        frame = klines(symbol, interval, min(1000, count), end_ms=end)
+        if frame.empty:
+            break
+        frames.insert(0, frame)
+        count -= len(frame)
+        if len(frame) < 1000:
+            break
+        end = int(frame["date"].iloc[0].timestamp() * 1000) - 1
+    if not frames:
+        return pd.DataFrame()
+    return pd.concat(frames, ignore_index=True).drop_duplicates("date").sort_values("date").reset_index(drop=True)
+
+
+def tickers(symbols: list[str]) -> list[dict]:
+    import json as _json
+    return _get("ticker/24hr", {"symbols": _json.dumps(symbols, separators=(",", ":"))}, timeout=10)
