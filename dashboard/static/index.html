@@ -294,7 +294,7 @@
   .key { width: 16px; height: 0; border-top: 2px solid; border-radius: 2px; flex: none; }
   .key.thin { border-top-width: 1px; }
   .candle-key { width: 8px; height: 12px; border-radius: 1px; flex: none; }
-  .candle-key.up { border: 1.5px solid var(--good); background: var(--surface); }
+  .candle-key.up { border: 1.5px solid var(--good); background: var(--good); }
   .candle-key.down { border: 1.5px solid var(--critical); background: var(--critical); }
   .tip {
     position: absolute; pointer-events: none; z-index: 5; min-width: 204px; display: none;
@@ -791,7 +791,7 @@
       candles.append(s("line", { x1: xx, x2: xx, y1: y(c.h[i]), y2: y(c.l[i]), stroke: color, "stroke-width": 1 }));
       const top = y(Math.max(c.o[i], c.c[i])), bottom = y(Math.min(c.o[i], c.c[i]));
       candles.append(s("rect", { x: xx - bodyW / 2, y: top, width: bodyW, height: Math.max(1, bottom - top), rx: bodyW > 4 ? 1 : 0,
-        fill: up ? "var(--surface)" : color, stroke: color, "stroke-width": 1 }));
+        fill: color, stroke: color, "stroke-width": 1 }));
     }
     svg.append(candles);
 
@@ -1764,7 +1764,7 @@
       gVol.append(s("rect", { x: xx - bodyW / 2, y: volBase - (b.v / vMax) * volH, width: bodyW, height: Math.max(0.5, (b.v / vMax) * volH), fill: color, opacity: 0.45 }));
       gPrice.append(s("line", { x1: xx, x2: xx, y1: y(b.h), y2: y(b.l), stroke: color, "stroke-width": 1 }));
       const top = y(Math.max(b.o, b.c)), bottom = y(Math.min(b.o, b.c));
-      gPrice.append(s("rect", { x: xx - bodyW / 2, y: top, width: bodyW, height: Math.max(1, bottom - top), fill: up ? "var(--surface)" : color, stroke: color, "stroke-width": 1 }));
+      gPrice.append(s("rect", { x: xx - bodyW / 2, y: top, width: bodyW, height: Math.max(1, bottom - top), fill: color, stroke: color, "stroke-width": 1 }));
     }
     svg.append(gVol, gPrice);
     if (pin !== null) svg.append(s("circle", { cx: x(pin), cy: y(d.c[pin]), r: 4.5, fill: "var(--series-2)", stroke: "var(--surface)", "stroke-width": 2, "clip-path": `url(#${uid}p)` }));
